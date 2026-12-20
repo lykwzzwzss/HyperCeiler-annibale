@@ -21,12 +21,14 @@ package com.sevtinge.hyperceiler.libhook.app.SystemSettings;
 import static com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.Miui.isPad;
 
 import com.hchen.database.HookBase;
+import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 import com.sevtinge.hyperceiler.libhook.base.BaseLoad;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.AddGoogleListHeader;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.AllowManageAllNotifications;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.AntiQues;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.AppsFreezerEnable;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.ControlCenterStyle;
+import com.sevtinge.hyperceiler.libhook.rules.systemsettings.CustomFodAnimation;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.EnableSpeedMode;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.HyperCeilerSettings;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.InternationalBuild;
@@ -36,6 +38,7 @@ import com.sevtinge.hyperceiler.libhook.rules.systemsettings.MoreNotificationSet
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.MoreVpnTypes;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.NewNFCPage;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.NoveltyHaptic;
+import com.sevtinge.hyperceiler.libhook.rules.systemsettings.OpenRouterInDefaultBrowser;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.QuickManageOverlayPermission;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.QuickManagerAccessibilityPermission;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.RunningServices;
@@ -50,13 +53,13 @@ import com.sevtinge.hyperceiler.libhook.rules.systemsettings.ViewWifiPasswordHoo
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.aiimage.UnlockAi;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.aiimage.UnlockMemc;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.aiimage.UnlockSuperResolution;
-import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 
 @HookBase(targetPackage = "com.android.settings", minSdk = 36)
 public class SystemSettingsB extends BaseLoad {
 
     @Override
     public void onPackageLoaded() {
+        initHook(OpenRouterInDefaultBrowser.INSTANCE, PrefsBridge.getBoolean("system_settings_router_use_default_browser"));
         // 首页
         initHook(() -> new HyperCeilerSettings(), () -> PrefsBridge.getStringAsInt("settings_icon", 0) != 0);
         initHook(() -> new InternationalBuild(), () -> PrefsBridge.getBoolean("system_settings_international_build"));
@@ -74,6 +77,9 @@ public class SystemSettingsB extends BaseLoad {
 
         // 特色功能
         initHook(() -> UnlockTaplusForSettings.INSTANCE, () -> PrefsBridge.getBoolean("content_extension_unlock_taplus"));
+
+        // 指纹动画
+        initHook(CustomFodAnimation.INSTANCE, PrefsBridge.getBoolean("system_settings_custom_fod_animation"));
 
         // 显示与息屏
         initHook(com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isMoreHyperOSVersion(4f)

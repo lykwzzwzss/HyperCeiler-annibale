@@ -12,6 +12,11 @@
     <uses-permission android:name="com.sevtinge.hyperceiler.permission.SEND_ACTION" />
     <application>
         <provider
+            android:name=".provider.HomeDockGlassProvider"
+            android:authorities="com.sevtinge.hyperceiler.provider.homeglass"
+            android:process=":home_glass"
+            android:exported="true" />
+        <provider
             android:name=".provider.SharedPrefsProvider"
             android:authorities="com.sevtinge.hyperceiler.provider.sharedprefs"
             android:defaultToDeviceProtectedStorage="true"

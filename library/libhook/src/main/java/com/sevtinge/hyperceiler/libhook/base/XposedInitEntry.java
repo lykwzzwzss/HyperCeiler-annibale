@@ -20,23 +20,26 @@ package com.sevtinge.hyperceiler.libhook.base;
 
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
+import android.os.Build;
 import android.text.TextUtils;
-import android.util.Log;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.sevtinge.hyperceiler.common.log.LogStatusManager;
+import com.sevtinge.hyperceiler.common.log.ModuleLog;
 import com.sevtinge.hyperceiler.common.log.XposedLog;
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 import com.sevtinge.hyperceiler.libhook.app.CorePatch.CorePatch;
-import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.FlagSecure;
-import com.sevtinge.hyperceiler.libhook.rules.home.other.NativeHomeHooksOS4;
-import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.media3.AmbientNativeColorOS4;
 import com.sevtinge.hyperceiler.libhook.rules.home.dock.HomeLayoutNativeEndpointOS4;
+import com.sevtinge.hyperceiler.libhook.rules.home.other.NativeHomeHooksOS4;
+import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.FlagSecure;
+import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.media3.AmbientNativeColorOS4;
 import com.sevtinge.hyperceiler.libhook.safecrash.CrashMonitor;
 import com.sevtinge.hyperceiler.libhook.utils.api.ContextUtils;
+import com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper;
 import com.sevtinge.hyperceiler.libhook.utils.api.ThreadPoolManager;
+import com.sevtinge.hyperceiler.libhook.utils.hookapi.tool.AppsTool;
 
 import java.util.HashMap;
 import java.util.Objects;
@@ -106,9 +109,11 @@ public class XposedInitEntry extends XposedModule {
      */
     private void initializeRuntime(@NonNull ModuleLoadedParam param, boolean initializeEzXposed) {
         processName = param.getProcessName();
+        try { HookDiagnostics.bootstrap(processName,getModuleApplicationInfo().sourceDir); } catch (Throwable ignored) { /* observation only */ }
         try {
             initPrefs();
         } catch (Throwable t) {
+            HookDiagnostics.failure("module.preferences","PREFERENCES",t);
             XposedLog.w(TAG, processName,
                 "Failed to initialize prefs during module bootstrap; will retry before target hook initialization.", t);
         }
@@ -139,6 +144,25 @@ public class XposedInitEntry extends XposedModule {
 
     @Override
     public boolean onHotReloading(@NonNull HotReloadingParam param) {
+        // Reject before capture/cleanup or pausing the live config publisher. On OS4/SDK37,
+        // even an identical APK's resource migration reproduced a later native resource crash.
+        // Keep the old generation intact until normal process startup loads the new APK.
+        if (HotReloadCompatibility.requiresProcessRestart(
+                Build.VERSION.SDK_INT, DeviceHelper.System.isHyperOSVersion(4f))) {
+            ModuleLog.w("HyperCeiler.HotReload", "RESTART_REQUIRED: keeping live hooks/resources intact"
+                + " sdk=" + Build.VERSION.SDK_INT + " process=" + processName);
+            return false;
+        }
+        // Native hooks and permanent workers have no generation-retirement API.
+        // The synchronous module-entry probe claims native loading before the
+        // framework can request this transition. Reject before Java cleanup on
+        // other SDKs too; keep the live generation until normal process restart.
+        if (processName != null && processName.startsWith(LAUNCHER_PACKAGE)
+                && NativeHomeHooksOS4.INSTANCE.hasNativeLoadStarted()) {
+            ModuleLog.w("HyperCeiler.HotReload", "HOT_RELOAD_DEFERRED: launcher native runtime retained"
+                + " process=" + processName + " automatic_restart=false");
+            return false;
+        }
         final PackageTarget target = BaseLoad.getTarget();
         final boolean layoutHost = target != null && target.isSystemServer();
         if (layoutHost && !HomeLayoutNativeEndpointOS4.pauseForHotReload()) {
@@ -210,8 +234,10 @@ public class XposedInitEntry extends XposedModule {
         // API 102 不会为热重载自动重放 onModuleLoaded；这里重建新 generation 的运行时并注册
         // onTargetReady。重复调用保持幂等，避免重复注册回调。
         initializeRuntime(param, true);
+        HookDiagnostics.deferred(true);
         BaseLoad.beginHotReloadVerification();
         try {
+            ModuleResourceRetirement retirement = ModuleResourceRetirement.prepare(param.getSavedInstanceState());
             AutomaticHotReloadResult result = EzXposed.restoreHotReloadedAutomatically(
                 this,
                 param,
@@ -224,12 +250,24 @@ public class XposedInitEntry extends XposedModule {
                 }
             );
             BaseLoad.verifyHotReloadInitialization();
+            if (retirement != null) {
+                boolean detached = retirement.finish();
+                ModuleResourceRetirement.rememberRetiredLoader(retirement.getOldLoader());
+                Context activeContext = EzXposed.getAppContextOrNull();
+                if (activeContext != null) {
+                    AppsTool.ensureHostModuleResources(activeContext);
+                }
+                XposedLog.i(TAG, processName, detached
+                    ? "Previous resource provider detached; shared ApkAssets remain reference-owned."
+                    : "Previous resource provider retained; loader detachment could not be verified.");
+            }
             XposedLog.i(TAG, processName,
                 "Hot reload hook transition completed: " + result.getInstalledHookCount()
                     + " logical hook(s), " + result.getAtomicallyReplacedHookCount()
                     + " old physical hook(s) atomically replaced, " + result.getRemovedOldHookCount()
                     + " obsolete physical hook(s) removed.");
         } catch (Throwable t) {
+            HookDiagnostics.failure("module.hot_reload","HOT_RELOAD",t);
             XposedLog.e(TAG, processName, "Hot reload re-init failed", t);
             if (t instanceof RuntimeException runtimeException) {
                 throw runtimeException;
@@ -239,6 +277,7 @@ public class XposedInitEntry extends XposedModule {
             }
             throw new IllegalStateException("Hot reload re-init failed", t);
         } finally {
+            HookDiagnostics.deferred(false);
             BaseLoad.endHotReloadVerification();
         }
     }
@@ -255,15 +294,23 @@ public class XposedInitEntry extends XposedModule {
      * spring. Probing here — before rule selection, on the plain module entry — removes that whole
      * class of failure and makes the outcome observable in logcat.</p>
      */
+    private static boolean supportsNativeHomeHooks() {
+        // libHyperCeilerNative.so targets the HyperOS 4+ Flutter/Rust launcher
+        // (libapp.so / libapp_launcher.so / libhyper_os_flutter.so). Loading it
+        // on HyperOS 3 and earlier starts permanent native workers that have no
+        // target images in the legacy Java launcher.
+        return DeviceHelper.System.isMoreHyperOSVersion(4f);
+    }
+
     private void probeLauncherNativeEntry() {
         final String name = processName;
-        if (name == null || !name.startsWith(LAUNCHER_PACKAGE)) return;
+        if (name == null || !name.startsWith(LAUNCHER_PACKAGE) || !supportsNativeHomeHooks()) return;
         try {
-            Log.i(LAUNCHER_ENTRY_TAG,
+            ModuleLog.i(LAUNCHER_ENTRY_TAG,
                 "stage=module-entry pkg=" + LAUNCHER_PACKAGE + " process=" + name);
             NativeHomeHooksOS4.INSTANCE.ensureLoadedFromModuleEntry(name, prefsInited);
         } catch (Throwable t) {
-            Log.w(LAUNCHER_ENTRY_TAG, "stage=module-entry probe failed", t);
+            ModuleLog.w(LAUNCHER_ENTRY_TAG, "stage=module-entry probe failed", t);
         }
     }
 
@@ -296,6 +343,7 @@ public class XposedInitEntry extends XposedModule {
         if (target == null) {
             throw new IllegalStateException("Target state is unavailable before hook initialization");
         }
+        HookDiagnostics.event("module.target","目标进程初始化","INITIALIZING","TARGET_READY","TARGET_READY",target.getPackageName());
         BaseLoad.beginHookInitialization();
         final boolean retryingPrefs = !prefsInited;
         try {
@@ -304,12 +352,17 @@ public class XposedInitEntry extends XposedModule {
             // does not replay a failed generation, so do not defer this to a background task.
             initPrefs();
         } catch (Throwable t) {
+            HookDiagnostics.failure("module.preferences","PREFERENCES",t);
             BaseLoad.recordHookInitializationFailure("PrefsBridge", t);
             BaseLoad.recordHotReloadInitializationFailure("PrefsBridge", t);
             throw new IllegalStateException("Remote preferences remain unavailable at target-ready", t);
         }
         if (!prepareHookLoad(target.getPackageName())) {
-            if (retryingPrefs && processName != null && processName.startsWith(LAUNCHER_PACKAGE)) {
+            // Preferences are now known to be initialized. Let the launcher recovery slot decide
+            // internally whether a deferred load or bootstrap-config repair is still pending; this
+            // must not depend on whether bootstrap itself observed `prefsInited`.
+            if (retryingPrefs && processName != null && processName.startsWith(LAUNCHER_PACKAGE)
+                    && supportsNativeHomeHooks()) {
                 NativeHomeHooksOS4.INSTANCE.onPreferencesReadyAfterRetry();
             }
             attachHookLogLevelObserver(target.isSystemServer());
@@ -473,11 +526,13 @@ public class XposedInitEntry extends XposedModule {
                 getRemotePreferences(PrefsBridge.REMOTE_PREFS_GROUP), "Remote preferences are unavailable"));
             LogStatusManager.syncLogLevelFromPrefs();
             prefsInited = true;
+            HookDiagnostics.event("module.preferences","模块配置","INITIALIZED","PREFERENCES","CONFIG_READY","Remote preferences initialized");
         }
     }
 
     private boolean prepareHookLoad(String packageName) {
         if (!isHookEnabled()) {
+            HookDiagnostics.event("module.target","目标进程初始化","DISABLED","CONFIGURATION","MODULE_DISABLED","Hook loading disabled by existing app state");
             XposedLog.w(TAG, packageName, "Skip loading hooks because hook loading is disabled by app state.");
             return true;
         }

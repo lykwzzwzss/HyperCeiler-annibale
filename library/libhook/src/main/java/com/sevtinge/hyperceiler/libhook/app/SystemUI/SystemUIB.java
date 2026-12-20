@@ -19,6 +19,7 @@
 package com.sevtinge.hyperceiler.libhook.app.SystemUI;
 
 import static com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.Miui.isPad;
+import static com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isHyperOSVersion;
 
 import com.hchen.database.HookBase;
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
@@ -26,6 +27,7 @@ import com.sevtinge.hyperceiler.libhook.appbase.systemui.StatusBarActionBootstra
 import com.sevtinge.hyperceiler.libhook.base.BaseLoad;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.AllowManageAllNotifications;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.MoreNotificationSettings;
+import com.sevtinge.hyperceiler.libhook.rules.systemui.FodAnimationSpeed;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.AutoDismissExpandedPopupsHook;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.BlurEnable;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.ControlCenterStyle;
@@ -84,6 +86,7 @@ import com.sevtinge.hyperceiler.libhook.rules.systemui.other.BrightnessPct;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.DisableBottomBar;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.DisableInfinitymodeGesture;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.DisableMiuiMultiWinSwitch;
+import com.sevtinge.hyperceiler.libhook.rules.systemui.other.ForceFreeformResize;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.GuidedAccessDialogBlock;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.MonetThemeOverlay;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.ToastBlur;
@@ -130,11 +133,24 @@ public class SystemUIB extends BaseLoad {
 
     @Override
     public void onPackageLoaded() {
+
+
+
+
+        if (com.sevtinge.hyperceiler.common.BuildConfig.STATUS_BAR_FOLLOW_AVAILABLE) {
+            initHook(() -> new com.sevtinge.hyperceiler.libhook.rules.systemui.barfollow.StatusBarFollowSystemUi(), () -> PrefsBridge.getBoolean("system_ui_status_bar_follow_enable", false));
+        }
+        initHook(() -> FodAnimationSpeed.INSTANCE, () -> PrefsBridge.getBoolean("system_settings_custom_fod_animation"));
+        initHook(() -> new com.sevtinge.hyperceiler.libhook.rules.home.recent.HomeHideRecentCardsOS4(), () -> isHyperOSVersion(4f));
+        initHook(() -> new com.sevtinge.hyperceiler.libhook.rules.home.gesture.HomeExtraGesturesOS4(), () -> isHyperOSVersion(4f));
+        initHook(() -> new com.sevtinge.hyperceiler.libhook.rules.home.gesture.HomeQuickSwitchSystemUIOS4(), () -> isHyperOSVersion(4f));
+        initHook(() -> new com.sevtinge.hyperceiler.libhook.rules.home.dock.DockGlassRendererSystemUI(), () -> isHyperOSVersion(4f));
         MiuiStub.createHook();
+        initHook(() -> new com.sevtinge.hyperceiler.libhook.rules.systemui.navigation.BackGestureWidthOS4(), () -> isHyperOSVersion(4f));
         // PluginHelper
         initHook(() -> NewPluginHelperKt.INSTANCE);
         // Actions
-        initHook(() -> new StatusBarActionBootstrap(), () -> PrefsBridge.getBoolean("home_gesture_enable"));
+        initHook(() -> new StatusBarActionBootstrap(), () -> PrefsBridge.getBoolean("home_gesture_enable") || com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isMoreHyperOSVersion(4f));
 
         // 锁屏
         initHook(() -> HideLockScreenHint.INSTANCE, () -> PrefsBridge.getBoolean("system_ui_lock_screen_unlock_tip"));
@@ -180,7 +196,7 @@ public class SystemUIB extends BaseLoad {
         if (PrefsBridge.getBoolean("system_ui_statusbar_network_speed_all_status_enable")) {
             initHook(() -> NewNetworkSpeed.INSTANCE, () -> true);
             initHook(() -> NewNetworkSpeedStyle.INSTANCE, () -> true);
-            initHook(() -> new NetworkSpeedSpacing(), () -> PrefsBridge.getInt("system_ui_statusbar_network_speed_update_spacings", 40) != 40);
+            initHook(() -> new NetworkSpeedSpacing(), () -> true);
             initHook(() -> new NetworkSpeedSec(), () -> PrefsBridge.getBoolean("system_ui_statusbar_network_speed_sec_unit"));
         }
 
@@ -327,5 +343,7 @@ public class SystemUIB extends BaseLoad {
     private void isPadLoaded() {
         // Other
         initHook(() -> DisableInfinitymodeGesture.INSTANCE, () -> PrefsBridge.getBoolean("system_ui_disable_infinitymode_gesture"));
+        // 强制所有应用支持无极缩放 2.0
+        initHook(() -> new ForceFreeformResize(), () -> PrefsBridge.getBoolean("system_ui_force_freeform_resize"));
     }
 }

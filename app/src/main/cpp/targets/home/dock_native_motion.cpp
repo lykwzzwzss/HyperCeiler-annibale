@@ -1,4 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
+#include "home_recent_statusbar.h"
+#include "home_native_glass_motion.h"
+#include "home_local_config_channel.h"
+#include <sys/system_properties.h>
 #include <android/log.h>
 #include <android/binder_ibinder.h>
 #include <android/binder_parcel.h>
@@ -18,6 +22,7 @@
 extern "C" {
 // Low two bits carry scene: 0=unrelated, 1=recents, 2=home return.
 // Removing two mantissa bits loses < 1e-15, well below a physical pixel.
+alignas(8) std::atomic<uint64_t> dock_edit_packed{0};
 alignas(8) std::atomic<uint64_t> dock_motion_value{0x3ff0000000000000ULL};
 alignas(8) std::atomic<uint64_t> dock_motion_entry_hits{0};
 alignas(8) std::atomic<uint64_t> dock_motion_publish_hits{0};
@@ -45,6 +50,7 @@ namespace {
 constexpr char kTag[] = "HyperCeiler.DockNative";
 constexpr transaction_code_t kMotionTransaction = 0x0048434A;
 constexpr transaction_code_t kAutoAimTransaction = 0x0048434B;
+constexpr transaction_code_t kEditTransaction = 0x0048434F;
 constexpr transaction_code_t kStateTransaction = 0x0048434D;
 constexpr int32_t kMotionAck = 0x48434B32;
 constexpr int32_t kMotionAckRevalidate = 0x48434B33;
@@ -52,9 +58,12 @@ constexpr int32_t kStateAck = 0x48435331;
 constexpr char kWindowDescriptor[] = "android.view.IWindowManager";
 std::atomic<uint64_t> motion_sequence{0};
 std::atomic<uint64_t> auto_aim_sequence{0};
+std::atomic<uint64_t> bar_sequence{0};
 
-void retry_delay() {
-    timespec delay{0, 500000000};
+void retry_delay(unsigned failures) {
+    constexpr unsigned milliseconds[]={500,2000,10000,30000};
+    const unsigned wait=milliseconds[failures<3?failures:3];
+    timespec delay{wait/1000,long(wait%1000)*1000000};
     while (nanosleep(&delay, &delay) != 0 && errno == EINTR) {}
 }
 
@@ -189,8 +198,37 @@ public:
         return acknowledgment == kMotionAck ? SendResult::acknowledged : SendResult::failed;
     }
 
+    // Optional independent lane. Unknown/old server replies disable only this feature.
+    bool send_recents_bar(const Sample& sample) {
+        AParcel *input=nullptr, *output=nullptr;
+        if(AIBinder_prepareTransaction(window_,&input)!=STATUS_OK || !input) return false;
+        if(AParcel_writeInt64(input,sample.sequence)!=STATUS_OK
+            || AParcel_writeInt64(input,sample.uptime_ns)!=STATUS_OK
+            || AParcel_writeInt64(input,sample.value)!=STATUS_OK
+            || AParcel_writeInt64(input,sample.entry_hits)!=STATUS_OK
+            || AParcel_writeInt64(input,sample.publish_hits)!=STATUS_OK) { AParcel_delete(input); return false; }
+        const auto status=AIBinder_transact(window_,0x00484354,&input,&output,0);
+        int32_t ack=0,available=0,enabled=0;
+        const bool ok=status==STATUS_OK && output
+            && AParcel_readInt32(output,&ack)==STATUS_OK && ack==0x48435231
+            && AParcel_readInt32(output,&available)==STATUS_OK && (available==0||available==1)
+            && AParcel_readInt32(output,&enabled)==STATUS_OK && (enabled==0||enabled==1)
+            && (available!=0||enabled==0);
+        if(output) AParcel_delete(output);
+        const unsigned reply_state = ok ? 1u + unsigned(available) * 2u + unsigned(enabled) * 4u : 0u;
+        if (reply_state != recents_reply_state_) {
+            recents_reply_state_ = reply_state;
+            __android_log_print(ANDROID_LOG_INFO, kTag,
+                "recents status bar endpoint replied=%d available=%d enabled=%d",
+                ok, ok ? available : 0, ok ? enabled : 0);
+        }
+        home_recent_bar::configure(ok && available && enabled);
+        return ok;
+    }
+
 private:
     AIBinder *window_ = nullptr;
+    unsigned recents_reply_state_ = ~0u;
 };
 } // namespace
 
@@ -240,6 +278,10 @@ void set_dock_motion_feature_enabled(bool enabled) {
 bool dock_motion_feature_active() {
 #ifdef HYPERCEILER_HYOS_BACKEND
     if (hyos_control::active() && !hyos_control::feature_enabled(hyos_control::kDock)) return false;
+#endif
+#ifndef HYPERCEILER_HYOS_BACKEND
+    char mode[PROP_VALUE_MAX]={};__system_property_get("debug.hyperceiler.home_glass_backend",mode);
+    if(home_local_config::requested()&&std::strcmp(mode,"app-visible-probe")==0)return true;
 #endif
     return dock_motion_feature_enabled.load(std::memory_order_acquire);
 }
@@ -314,7 +356,7 @@ uint64_t active_dock_motion_callbacks() {
 bool revalidate_dock_motion_hooks();
 
 void run_dock_motion() {
-    const int event = dock_motion_event;
+    const int event = hc_native_glass_motion_begin(dock_motion_event);
     if (event < 0) return;
     constexpr int kPollMs = 1000;
     /*
@@ -329,7 +371,7 @@ void run_dock_motion() {
     constexpr uint64_t kKeepAliveNs = 5000000000ULL;
     constexpr uint64_t kRevalidationRetryNs = 750000000ULL;
     constexpr uint64_t kSuspendGapNs = 5000000000ULL;
-    unsigned reconnects = 0;
+    unsigned reconnects = 0, failures = 0;
     bool unavailable_reported = false;
     // Persist across Binder reconnects. An old projection must never be re-timestamped as a new
     // unlock sample merely because system_server replaced the endpoint.
@@ -337,6 +379,8 @@ void run_dock_motion() {
     uint64_t last_auto_aim_publish_hits = 0;
     unsigned auto_aim_reports = 0;
     for (;;) {
+        uint64_t last_edit = 0, last_edit_sent = 0;
+        uint64_t last_bar=UINT64_MAX,last_bar_sent=0;
         WindowBinderTransport transport;
         Sample sample{};
         const auto initial = transport.connect() && current_sample(sample)
@@ -347,7 +391,7 @@ void run_dock_motion() {
                     "motion Binder transport unavailable; retrying in background");
                 unavailable_reported = true;
             }
-            retry_delay();
+            retry_delay(failures++);
             continue;
         }
         Sample auto_aim{};
@@ -356,13 +400,14 @@ void run_dock_motion() {
             const auto sent = transport.send(auto_aim, kAutoAimTransaction);
             if (sent == WindowBinderTransport::SendResult::failed) {
                 ++reconnects;
-                retry_delay();
+                retry_delay(failures++);
                 continue;
             }
             last_auto_aim_value = auto_aim.value;
             last_auto_aim_publish_hits = auto_aim.publish_hits;
             report_auto_aim_sample(auto_aim, auto_aim_reports);
         }
+        failures=0;
         bool revalidation_pending = initial == WindowBinderTransport::SendResult::revalidate;
         uint64_t last_revalidation_ns = 0;
         if (revalidation_pending) {
@@ -372,7 +417,7 @@ void run_dock_motion() {
 
         unavailable_reported = false;
         __android_log_print(ANDROID_LOG_INFO, kTag,
-            "motion v33 ready: semantic native scale + independent Hotseat projection reconnect=%u",
+            "motion v36 transport ready (source hooks validated separately) reconnect=%u",
             reconnects);
 
         bool disconnected = false;
@@ -388,7 +433,7 @@ void run_dock_motion() {
             // it, so real-time following stayed dead until the desktop was restarted.
             // Rebuild the transport instead and keep the worker alive.
             ++reconnects;
-            retry_delay();
+            retry_delay(failures++);
             continue;
         }
         while (!disconnected) {
@@ -430,7 +475,9 @@ void run_dock_motion() {
             last_mono_ns = mono_ns;
             if (descriptor.revents & POLLIN) {
                 eventfd_t count = 0;
-                if (eventfd_read(event, &count) != 0) {
+                const int read_result=eventfd_read(event, &count);
+                if(event!=dock_motion_event)hc_native_glass_motion_consumed();
+                if (read_result != 0) {
                     disconnected = true;
                     continue;
                 }
@@ -447,7 +494,25 @@ void run_dock_motion() {
                 __android_log_print(ANDROID_LOG_INFO, kTag,
                     "device resume detected; reusing motion Binder transport");
             }
-            if (!dock_motion_feature_active()) {
+            // Default editing policy is independent of motion/reveal preferences.
+            const uint64_t editing = dock_edit_packed.load(std::memory_order_acquire);
+            if (editing != 0 && (editing != last_edit || suspended || mono_ns-last_edit_sent >= kKeepAliveNs)) {
+                Sample edit{sample.sequence,mono_ns,editing & 1,editing >> 1,editing >> 1};
+                if (transport.send(edit,kEditTransaction) == WindowBinderTransport::SendResult::failed) {
+                    disconnected=true; continue;
+                }
+                last_edit=editing; last_edit_sent=mono_ns;
+            }
+            const auto bar=home_recent_bar::packed();
+            if (bar!=last_bar || suspended || mono_ns-last_bar_sent>=2000000000ULL) {
+                Sample status{++bar_sequence,mono_ns,bar&15,bar>>4,bar>>4};
+                (void)transport.send_recents_bar(status);
+                // Keep the existing drawable/doze gate authoritative even with glass off.
+                // A scene event wakes this worker immediately; no per-frame or UI-thread IPC.
+                if (home_recent_bar::requested()) (void)refresh_dock_screen_state();
+                last_bar=bar;last_bar_sent=mono_ns;
+            }
+            if (!dock_motion_feature_enabled.load(std::memory_order_acquire)) {
                 // Preference off: publish nothing and leave the baselines untouched, so the first
                 // sample after re-enabling looks changed and following resumes immediately. The
                 // transport and the suspend handling above keep running either way.
@@ -497,6 +562,6 @@ void run_dock_motion() {
                 "motion Binder transport disconnected; reconnecting");
         }
         ++reconnects;
-        retry_delay();
+        retry_delay(failures++);
     }
 }

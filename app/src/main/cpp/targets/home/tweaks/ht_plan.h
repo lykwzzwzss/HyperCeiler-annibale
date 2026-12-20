@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include <vector>
 
-namespace hometweaks {
+namespace home_layout_engine {
 
 constexpr uint32_t kMaxNoClearSites = 32;
 
@@ -62,6 +62,10 @@ struct LocatedSites {
     uint32_t storeVa = 0;
     uint32_t gateVa = 0;
     uint32_t colsOffset = 0;
+    uint32_t colsThreadLoad = 0;
+    uint32_t colsReadCount = 0;
+    uint32_t colsReadVa[128]{};
+    uint32_t colsReadWord[128]{};
 
     bool ok16sq = false;
     char why16sq[192]{};
@@ -87,6 +91,10 @@ struct LocatedSites {
     uint32_t phoneSiteVa[kMaxPhoneSites]{};
     uint32_t phoneSiteRd[kMaxPhoneSites]{};
     uint32_t phoneSiteImm[kMaxPhoneSites]{};
+    bool phoneHasRaw = false;
+    uint32_t phoneRawSiteVa[kMaxPhoneSites]{};
+    uint32_t phoneRawSiteRd[kMaxPhoneSites]{};
+    uint32_t phoneRawSiteImm[kMaxPhoneSites]{};
 
     bool ok19r = false;
     char why19r[192]{};

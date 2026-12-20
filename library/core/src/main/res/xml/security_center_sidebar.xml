@@ -114,6 +114,27 @@
     <PreferenceCategory android:title="@string/security_center_sidebar_videobox_title">
         <SwitchPreference
             android:defaultValue="false"
+            android:key="prefs_key_security_center_sidebar_bgm_enable"
+            android:title="@string/security_center_sidebar_bgm_enable" />
+
+        <fan.preference.DropDownPreference
+            android:defaultValue="0"
+            android:dependency="prefs_key_security_center_sidebar_bgm_enable"
+            android:key="prefs_key_security_center_sidebar_bgm_hook_route"
+            android:summary="@string/security_center_sidebar_bgm_hook_route_summary"
+            android:title="@string/security_center_sidebar_bgm_hook_route_title"
+            app:entries="@array/security_center_sidebar_bgm_hook_route"
+            app:entryValues="@array/security_center_sidebar_bgm_hook_route_value" />
+
+        <EditTextPreference
+            android:defaultValue="com.netease.cloudmusic/com.netease.cloudmusic.music.biz.recognition.ui.activity.IdentifyActivityV2"
+            android:dependency="prefs_key_security_center_sidebar_bgm_enable"
+            android:key="prefs_key_security_center_sidebar_bgm_target_activity"
+            android:summary="@string/security_center_sidebar_bgm_target_activity_summary"
+            android:title="@string/security_center_sidebar_bgm_target_activity" />
+
+        <SwitchPreference
+            android:defaultValue="false"
             android:key="prefs_key_security_center_unlock_new_vb"
             android:title="@string/security_center_unlock_new_vb" />
 
@@ -168,9 +189,63 @@
 
         <SwitchPreference
             android:defaultValue="false"
-            android:key="prefs_key_security_center_game_dock_light_background"
-            android:title="@string/security_center_game_dock_light_background"
-            android:summary="@string/security_center_game_dock_light_background_desc" />
+            android:key="prefs_key_security_center_game_dock_background"
+            android:title="@string/security_center_game_dock_background"
+            android:summary="@string/security_center_game_dock_background_desc" />
+
+        <fan.preference.DropDownPreference
+            android:defaultValue="custom"
+            android:dependency="prefs_key_security_center_game_dock_background"
+            android:key="prefs_key_security_center_game_dock_blur_style_mode"
+            android:title="@string/security_center_game_dock_blur_style"
+            app:entries="@array/security_center_game_dock_blur_style_entries"
+            app:entryValues="@array/security_center_game_dock_blur_style_values" />
+
+        <ColorPickerPreference
+            android:defaultValue="-7237231"
+            android:key="prefs_key_security_center_game_dock_blur_tint_color"
+            android:summary="@string/security_center_game_dock_blur_tint_desc"
+            android:title="@string/security_center_game_dock_blur_tint" />
+
+        <ColorPickerPreference
+            android:defaultValue="-3343872"
+            android:key="prefs_key_security_center_game_dock_blur_tint_color2"
+            android:summary="@string/security_center_game_dock_blur_tint2_desc"
+            android:title="@string/security_center_game_dock_blur_tint2" />
+
+        <SeekBarPreferenceCompat
+            app:defaultValue="255"
+            android:key="prefs_key_security_center_game_dock_blur_tint_alpha"
+            android:title="@string/security_center_game_dock_blur_tint_alpha"
+            app:format="%s"
+            app:maxValue="255"
+            app:minValue="0"
+            app:showSeekBarValue="true"
+            app:stepValue="1" />
+
+        <SwitchPreference
+            android:defaultValue="false"
+            android:key="prefs_key_security_center_unlock_game_ai_toolbox"
+            android:title="@string/security_center_unlock_game_ai_toolbox"
+            android:summary="@string/security_center_unlock_game_ai_toolbox_summary" />
+
+        <SwitchPreference
+            android:defaultValue="false"
+            android:key="prefs_key_migameservice_fix_gameai_joyose_connect"
+            android:title="@string/migameservice_fix_gameai_joyose_connect"
+            android:summary="@string/migameservice_fix_gameai_joyose_connect_desc" />
+
+        <SeekBarPreferenceCompat
+            android:defaultValue="250"
+            android:dependency="prefs_key_migameservice_fix_gameai_joyose_connect"
+            android:key="prefs_key_migameservice_ai_pick_interval"
+            android:summary="@string/migameservice_ai_pick_interval_desc"
+            android:title="@string/migameservice_ai_pick_interval"
+            app:format="%s"
+            app:maxValue="1000"
+            app:minValue="100"
+            app:showSeekBarValue="true"
+            app:stepValue="50" />
 
     </PreferenceCategory>
 </PreferenceScreen>

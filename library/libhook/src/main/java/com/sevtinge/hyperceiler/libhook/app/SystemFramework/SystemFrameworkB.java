@@ -67,6 +67,7 @@ import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.CleanShareM
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.ClipboardWhitelist;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.DeleteOnPostNotification;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.DisableGestureMonitor;
+import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.DisablePrestartFramework;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.DisableMiuiLite;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.DisableMiuiWatermark;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.DisableCleaner;
@@ -99,7 +100,11 @@ public class SystemFrameworkB extends BaseLoad {
 
     @Override
     public void onPackageLoaded() {
+        if (com.sevtinge.hyperceiler.common.BuildConfig.STATUS_BAR_FOLLOW_SERVER_AVAILABLE) {
+            initHook(() -> new com.sevtinge.hyperceiler.libhook.rules.systemframework.statusbarfollow.StatusBarFollowSystemServer(), () -> PrefsBridge.getBoolean("system_ui_status_bar_follow_enable", false));
+        }
         initHook(() -> new com.sevtinge.hyperceiler.libhook.rules.weather.WeatherNativeBridgeOS4(), () -> com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isMoreHyperOSVersion(4f));
+        initHook(() -> new com.sevtinge.hyperceiler.libhook.rules.home.dock.HomeUnlockTransitionOS4(), () -> com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isMoreHyperOSVersion(4f));
         // HYOS/Flutter launcher has no Java Activity entry. WMS owns its backdrop instead.
         initHook(() -> new com.sevtinge.hyperceiler.libhook.rules.home.dock.HomeDockWindow(), () -> com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isMoreHyperOSVersion(4f));
         // 核心破解

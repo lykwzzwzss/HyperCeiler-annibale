@@ -54,6 +54,7 @@ import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.AllowDisabl
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.BrightnessBarMaxSystemServer;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.AllowManageAllNotifications;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.AllowUntrustedTouchForU;
+import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.AntiQues;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.AppLinkVerify;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.AutoEffectSwitchForSystem;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.BypassForceDownloadui;
@@ -67,6 +68,7 @@ import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.ClipboardWh
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.DeleteOnPostNotification;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.DisableCleaner;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.DisableGestureMonitor;
+import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.DisablePrestartFramework;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.DisableMiuiLite;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.DisablePinVerifyPer72h;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.DisableThermal;
@@ -90,7 +92,6 @@ import com.sevtinge.hyperceiler.libhook.rules.systemframework.volume.VolumeDisab
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.volume.VolumeFirstPress;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.volume.VolumeMediaSteps;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.volume.VolumeSteps;
-import com.sevtinge.hyperceiler.libhook.rules.systemsettings.AntiQues;
 
 @HookBase(targetPackage = "system", maxSdk = 35)
 public class SystemFrameworkV extends BaseLoad {
@@ -175,6 +176,7 @@ public class SystemFrameworkV extends BaseLoad {
         initHook(() -> new LinkTurboToast(), () -> PrefsBridge.getBoolean("system_framework_disable_link_turbo_toast"));
         initHook(() -> GMSDozeFixFramework.INSTANCE, () -> PrefsBridge.getBoolean("powerkeeper_gms_doze_fix"));
         initHook(() -> new NativeFilePicker(), () -> PrefsBridge.getBoolean("system_framework_native_file_picker"));
+        initHook(() -> new DisablePrestartFramework(), () -> PrefsBridge.getBoolean("home_other_disable_prestart"));
 
         if (PrefsBridge.getBoolean("misound_bluetooth")) {
             initHook(() -> new EffectBinderProxy());

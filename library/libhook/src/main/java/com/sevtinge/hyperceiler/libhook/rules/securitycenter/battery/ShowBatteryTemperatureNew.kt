@@ -136,7 +136,7 @@ object ShowBatteryTemperatureNew : BaseHook() {
     private fun newBatteryTemperature(method: Method) {
         method.createHook {
             after {
-                it.result = getBatteryTemperature(it.args[0] as Context).toString() + " ℃"
+                it.result = getBatteryTemperature(it.args[0] as Context).toString() + "℃"
             }
         }
     }

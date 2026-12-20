@@ -14,16 +14,8 @@ on:
       - "crowdin.yml"
   workflow_dispatch:
 
-# Required to create the tag and the GitHub release, and to read the Packages repository.
-permissions:
-  contents: write
-  packages: read
-
 jobs:
   set_tag_version:
-    if: |
-      github.event_name == 'push' &&
-      startsWith(github.event.head_commit.message, 'app: update version ')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -32,9 +24,13 @@ jobs:
           fetch-depth: 0
 
       - name: Auto Tag if version update commit
+        env:
+          # 提交信息必须经环境变量传入，不能用 ${{ }} 直接拼进 run 脚本：
+          # 后者会被原样文本替换，message 里的反引号 / $() 会被 shell 当命令执行，
+          # 导致 "exit code 127 command not found"。
+          MSG: ${{ github.event.head_commit.message }}
         run: |
           set -e
-          MSG="${{ github.event.head_commit.message }}"
           if [[ "$MSG" =~ app:\ update\ version\ ([^[:space:]]+)\ to\ ([^[:space:]]+) ]]; then
             PREV_VER="${BASH_REMATCH[1]}"
             NEXT_VER="${BASH_REMATCH[2]}"
@@ -45,16 +41,8 @@ jobs:
           fi
 
   build:
-    if: |
-      github.event_name == 'workflow_dispatch' ||
-      contains(github.event.head_commit.message, '[release]') ||
-      contains(github.event.head_commit.message, '[beta]')
     runs-on: macos-latest
     name: Build App
-    # settings.gradle.kts reads the GitHub Packages credentials from these two variables.
-    env:
-      GIT_ACTOR: ${{ github.actor }}
-      GIT_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout Git Repository
         uses: actions/checkout@v6
@@ -83,24 +71,11 @@ jobs:
           echo ${{ secrets.SIGNING_KEY }} | base64 --decode > key.jks
 
       - name: Build Release APK
-        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]')
         run: ./gradlew assembleRelease
-
-      - name: Build Beta APK
-        if: contains(github.event.head_commit.message, '[beta]')
-        run: ./gradlew assembleBeta
 
       - name: Find APKs
         run: |
-          # 通用路径：手动触发时 head_commit 为空，按产物目录判断而不是按提交信息判断。
-          RELEASE_APK=$(find app/build/outputs/apk/release -name '*.apk' 2>/dev/null | head -n1)
-          BETA_APK=$(find app/build/outputs/apk/beta -name '*.apk' 2>/dev/null | head -n1)
-          if [[ -n "$RELEASE_APK" ]]; then
-            echo "APK_FILE_RELEASE=$RELEASE_APK" >> $GITHUB_ENV
-          fi
-          if [[ -n "$BETA_APK" ]]; then
-            echo "APK_FILE_BETA=$BETA_APK" >> $GITHUB_ENV
-          fi
+            echo "APK_FILE_RELEASE=$(find app/build/outputs/apk/release -name '*.apk')" >> $GITHUB_ENV
 
       - name: Show APKs SHA256
         if: success()
@@ -112,30 +87,14 @@ jobs:
             release=$(shasum -a 256 "${{ env.APK_FILE_RELEASE }}")
             echo "|Release|$release" >> $GITHUB_STEP_SUMMARY
           fi
-          if [[ -n "${{ env.APK_FILE_BETA }}" ]]; then
-            beta=$(shasum -a 256 "${{ env.APK_FILE_BETA }}")
-            echo "|Beta|$beta" >> $GITHUB_STEP_SUMMARY
-          fi
 
       - name: Upload Release APK
-        if: env.APK_FILE_RELEASE
         uses: actions/upload-artifact@v7
         with:
           name: HyperCeiler Release
           path: ${{ env.APK_FILE_RELEASE }}
 
-      - name: Upload Beta APK
-        if: env.APK_FILE_BETA
-        uses: actions/upload-artifact@v7
-        with:
-          name: HyperCeiler Beta
-          path: ${{ env.APK_FILE_BETA }}
-
   post_release:
-    if: |
-      github.event_name == 'workflow_dispatch' ||
-      contains(github.event.head_commit.message, '[release]') ||
-      contains(github.event.head_commit.message, '[beta]')
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -144,36 +103,33 @@ jobs:
         with:
           fetch-depth: 0
 
-      # 构建产物在上一个 job 里，必须显式下载，否则 Release 附件为空。
-      - name: Download APKs
-        uses: actions/download-artifact@v5
-        with:
-          path: artifacts
-
-      - name: Resolve APK paths
-        run: |
-          RELEASE_APK=$(find artifacts -path '*Release*' -name '*.apk' | head -n1)
-          BETA_APK=$(find artifacts -path '*Beta*' -name '*.apk' | head -n1)
-          if [[ -n "$RELEASE_APK" ]]; then
-            echo "APK_FILE_RELEASE=$RELEASE_APK" >> $GITHUB_ENV
-          fi
-          if [[ -n "$BETA_APK" ]]; then
-            echo "APK_FILE_BETA=$BETA_APK" >> $GITHUB_ENV
-          fi
-
       - name: Get Tag Info
         id: taginfo
         run: |
-          git fetch --tags
-          CUR_TAG=$(git describe --tags --abbrev=0 2>/dev/null || true)
-          PREV_TAG=$(git tag --sort=-creatordate | grep -v "^$CUR_TAG$" | head -n1)
+          # 版本号取自 app/build.gradle.kts 的 versionName，不依赖仓库里存在 tag。
+          # 这样非版本提交（如 refactor / fix）也能正常发布，不会因
+          # `git describe` 在无 tag 时报 "No names found" 而失败。
+          CUR_TAG=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n1)
+          if [[ -z "$CUR_TAG" ]]; then
+            echo "::error::无法从 app/build.gradle.kts 解析 versionName"
+            exit 1
+          fi
+          # 上一个 tag 仅用于生成贡献者列表；一个 tag 都没有时退回首个子提交。
+          git fetch --tags --force || true
+          PREV_TAG=$(git tag --sort=-creatordate | grep -v "^${CUR_TAG}$" | head -n1)
+          if [[ -z "$PREV_TAG" ]]; then
+            PREV_TAG=$(git rev-list --max-parents=0 HEAD)
+          fi
           echo "CUR_TAG=$CUR_TAG" >> $GITHUB_ENV
           echo "PREV_TAG=$PREV_TAG" >> $GITHUB_ENV
+          echo "CUR_TAG=$CUR_TAG  PREV_TAG=$PREV_TAG"
 
       - name: Generate Release Notes
         id: notes
         run: |
-          CONTRIBUTORS=$(git log ${{ env.PREV_TAG }}..${{ env.CUR_TAG }} --format='%aN' | sort | uniq | tr '\n' ',' | sed 's/,$//')
+          # 贡献者范围用「上一个 tag .. 当前提交」。
+          # 不能用 CUR_TAG 作终点：它是版本号字符串，Release 创建前并非真实 ref。
+          CONTRIBUTORS=$(git log ${{ env.PREV_TAG }}..${{ github.sha }} --format='%aN' | sort | uniq | tr '\n' ',' | sed 's/,$//')
           echo "RELEASE_TITLE=${{ env.CUR_TAG }}" >> $GITHUB_ENV
           {
             echo "RELEASE_BODY=此打包为自动自动触发，更新日志等待修改"
@@ -188,15 +144,21 @@ jobs:
             echo "Copyright © 2023-2026 Re.chronoRain & Sevtinge & HyperCeiler Contributions"
           } | sed ':a;N;$!ba;s/\n/\\n/g' >> $GITHUB_ENV
 
+      - name: Download Release APK
+        # APK 路径在 build job 里写入 GITHUB_ENV，但 GITHUB_ENV 只在当前 job 内有效，
+        # post_release 读到的 env.APK_FILE_RELEASE 是空值，导致 Release 不带任何文件。
+        # 改为从 build 上传的 artifact 取回 APK。
+        uses: actions/download-artifact@v7
+        with:
+          name: HyperCeiler Release
+          path: apk
+
       - name: Create GitHub Release
-        if: env.CUR_TAG != ''
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.CUR_TAG }}
           name: ${{ env.RELEASE_TITLE }}
           body: ${{ env.RELEASE_BODY }}
-          files: |
-            ${{ env.APK_FILE_RELEASE }}
-            ${{ env.APK_FILE_BETA }}
+          files: apk/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

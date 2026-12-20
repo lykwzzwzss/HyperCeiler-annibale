@@ -21,6 +21,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission
@@ -96,6 +97,12 @@
         android:forceQueryable="true"
         android:allowBackup="false"
         android:allowNativeHeapPointerTagging="true">
+        <receiver android:name=".home.runtime.HomeConfigRootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <activity
             android:name=".ui.SplashActivity"
@@ -174,6 +181,10 @@
             android:name=".home.safemode.ExceptionCrashActivity"
             android:theme="@style/CrashTheme"
             android:exported="false" />
+
+        <activity android:name=".diagnostics.HookDiagnosticsActivity"
+            android:exported="false" android:label="@string/hook_diagnostics_title"
+            android:theme="@style/LogViewerTheme" />
 
         <activity
             android:name=".log.LogViewerActivity"

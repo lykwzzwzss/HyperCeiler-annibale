@@ -75,6 +75,34 @@ public class AllowShareApk extends HomeBaseHookNew {
     }
 
     /**
+     * 获取 shared_apk 目录。
+     *
+     * <p>使用 context.getFilesDir() 即可，因为 MIUI Home 设置了
+     * defaultToDeviceProtectedStorage，FileProvider 内部解析 {@code <files-path>}
+     * 时同样使用 DE 存储路径，两者一致。</p>
+     */
+    private static File getSharedApkDir(Context context) {
+        return new File(context.getFilesDir(), "shared_apk");
+    }
+
+    /**
+     * 清理 shared_apk 目录中的所有临时复制文件。
+     */
+    private static void cleanupSharedApkDir(Context context) {
+        File shareDir = getSharedApkDir(context);
+        if (!shareDir.exists()) return;
+
+        File[] files = shareDir.listFiles();
+        if (files == null) return;
+        for (File file : files) {
+            if (file.delete()) {
+                XposedLog.d("AllowShareApk", "com.miui.home",
+                    "Cleaned up shared APK: " + file.getAbsolutePath());
+            }
+        }
+    }
+
+    /**
      * 将文件复制到指定目标。
      */
     private static boolean copyFile(File src, File dst) {
@@ -90,6 +118,32 @@ public class AllowShareApk extends HomeBaseHookNew {
             XposedLog.e("AllowShareApk", "com.miui.home",
                 "Failed to copy file: " + src + " -> " + dst, e);
             return false;
+        }
+    }
+
+    /**
+     * 生成用于分享的文件名前缀：应用名_版本名(版本号)
+     */
+    private static String buildShareFileName(Context context, String packageName) {
+        PackageManager pm = context.getPackageManager();
+        try {
+            ApplicationInfo appInfo = pm.getApplicationInfo(packageName, 0);
+            PackageInfo pkgInfo = pm.getPackageInfo(packageName, 0);
+            String appLabel = appInfo.loadLabel(pm).toString().trim();
+            String versionName = pkgInfo.versionName;
+            long versionCode = pkgInfo.getLongVersionCode();
+
+            // 移除文件名中不允许的字符
+            String safeName = appLabel.replaceAll("[/\\\\:*?\"<>|]", "_");
+            if (versionName != null && !versionName.isEmpty()) {
+                return safeName + "_" + versionName + "(" + versionCode + ")";
+            } else {
+                return safeName + "_(" + versionCode + ")";
+            }
+        } catch (PackageManager.NameNotFoundException e) {
+            XposedLog.e("AllowShareApk", "com.miui.home",
+                "Failed to get package info for " + packageName, e);
+            return packageName;
         }
     }
 
@@ -137,19 +191,13 @@ public class AllowShareApk extends HomeBaseHookNew {
                 zos.setMethod(ZipOutputStream.STORED);
 
                 // 添加 base APK
-                File baseApk = safeSourceApk(new File(appInfo.sourceDir));
-                if (baseApk == null) {
-                    return null;
-                }
+                File baseApk = new File(appInfo.sourceDir);
                 addStoredFileToZip(zos, baseApk, "base.apk");
 
                 // 添加所有 split APK
                 if (appInfo.splitSourceDirs != null) {
                     for (String splitPath : appInfo.splitSourceDirs) {
-                        File splitApk = safeSourceApk(new File(splitPath));
-                        if (splitApk == null) {
-                            continue;
-                        }
+                        File splitApk = new File(splitPath);
                         addStoredFileToZip(zos, splitApk, splitApk.getName());
                     }
                 }
@@ -191,36 +239,50 @@ public class AllowShareApk extends HomeBaseHookNew {
      * 准备用于分享的文件：重命名、处理系统 APK 复制、处理 split APK 打包。
      * 返回准备好的文件，如果是 split APK 则返回 .apks 文件，否则返回 .apk 文件。
      */
-    /** APK 只可能来自这些目录；分享入口不再接受任意路径。 */
-    private static final String[] APK_ROOTS = {
-        "/data/app/", "/data/app-private/", "/data/user/", "/data/user_de/",
-        "/system/", "/system_ext/", "/product/", "/vendor/", "/mnt/expand/", "/data/local/tmp/"
-    };
+    private static File prepareShareFile(Context context, File originalApkFile, String packageName) {
+        // 清理上一次分享的临时文件
+        cleanupSharedApkDir(context);
 
-    private static File safeSourceApk(File file) {
-        if (file == null) {
-            return null;
+        File shareDir = getSharedApkDir(context);
+        if (!shareDir.exists() && !shareDir.mkdirs()) {
+            XposedLog.e("AllowShareApk", "com.miui.home",
+                "Failed to create share dir: " + shareDir);
+            return originalApkFile;
         }
-        try {
-            File canonical = file.getCanonicalFile();
-            if (!canonical.isFile()) {
-                return null;
+
+        String baseName = buildShareFileName(context, packageName);
+
+        // 有 split APK 的情况，打包成 .apks
+        if (getSplitApkCount(context, packageName) > 0) {
+            File apksFile = new File(shareDir, baseName + ".apks");
+            File result = createApksZip(context, packageName, apksFile);
+            if (result != null) {
+                return result;
             }
-            String path = canonical.getAbsolutePath();
-            for (String root : APK_ROOTS) {
-                if (path.startsWith(root)) {
-                    return canonical;
-                }
-            }
-            XposedLog.e("AllowShareApk", "com.miui.home", "Refusing APK outside known roots: " + path);
-        } catch (java.io.IOException e) {
-            XposedLog.e("AllowShareApk", "com.miui.home", "Failed to resolve share source", e);
+            // 打包失败，回退到单个 APK 分享
         }
-        return null;
+
+        // 单个 APK 的情况：复制并重命名
+        File renamedApk = new File(shareDir, baseName + ".apk");
+        String originalPath = originalApkFile.getAbsolutePath();
+
+        if (isSystemApkPath(originalPath)) {
+            // 系统 APK 需要复制
+            if (copyFile(originalApkFile, renamedApk)) {
+                XposedLog.i("AllowShareApk", "com.miui.home",
+                    "Copied and renamed system APK: " + originalPath + " -> " + renamedApk.getAbsolutePath());
+                return renamedApk;
+            }
+        } else {
+            // 非系统 APK，复制并重命名到 shared_apk 目录
+            if (copyFile(originalApkFile, renamedApk)) {
+                XposedLog.i("AllowShareApk", "com.miui.home",
+                    "Copied and renamed APK: " + originalPath + " -> " + renamedApk.getAbsolutePath());
+                return renamedApk;
+            }
+        }
+        return originalApkFile;
     }
-
-    private static final String SHARE_APK_NAME = "share.apk";
-    private static final String SHARE_APKS_NAME = "share.apks";
 
     private void hookIsValidAndShareApk(String isSecurityCenterMethodClass, String itemInfoClass,
                                         String launcherClass) {
@@ -262,6 +324,7 @@ public class AllowShareApk extends HomeBaseHookNew {
             (XposedInterface.Hooker) chain -> {
                 Object[] args = chain.getArgs().toArray();
                 Activity activity = (Activity) args[0];
+                File originalFile = (File) args[1];
                 String packageName = (String) args[2];
 
                 // 防止重复点击：如果正在准备中，直接忽略
@@ -270,9 +333,6 @@ public class AllowShareApk extends HomeBaseHookNew {
                         "Already preparing share file, ignoring duplicate click");
                     return null;
                 }
-
-                // 源文件不再沿用宿主传入的路径：prepareShareFile 通过 PackageManager
-                // 重新解析同一包名的 sourceDir，并只接受已知 APK 目录内的结果。
 
                 Resources modRes = getModuleRes(activity);
 
@@ -299,45 +359,7 @@ public class AllowShareApk extends HomeBaseHookNew {
 
                 IO_EXECUTOR.execute(() -> {
                     try {
-                        File shareDir = new File(activity.getFilesDir(), "shared_apk");
-                        if (!shareDir.exists() && !shareDir.mkdirs()) {
-                            throw new java.io.IOException("cannot create share dir: " + shareDir);
-                        }
-                        File[] stale = shareDir.listFiles();
-                        if (stale != null) {
-                            for (File file : stale) {
-                                //noinspection ResultOfMethodCallIgnored
-                                file.delete();
-                            }
-                        }
-                        ApplicationInfo appInfo = activity.getPackageManager()
-                            .getApplicationInfo(packageName, 0);
-                        File preparedShare = null;
-                        if (appInfo.splitSourceDirs != null && appInfo.splitSourceDirs.length > 0) {
-                            File apksFile = new File(shareDir, SHARE_APKS_NAME);
-                            if (createApksZip(activity, packageName, apksFile) != null) {
-                                preparedShare = apksFile;
-                            }
-                        }
-                        if (preparedShare == null) {
-                            File sourceApk = safeSourceApk(new File(appInfo.sourceDir));
-                            if (sourceApk != null) {
-                                File apkFile = new File(shareDir, SHARE_APK_NAME);
-                                if (copyFile(sourceApk, apkFile)) {
-                                    preparedShare = apkFile;
-                                }
-                            }
-                        }
-                        final File shareFile = preparedShare;
-                        if (shareFile == null) {
-                            XposedLog.e("AllowShareApk", "com.miui.home",
-                                "Failed to prepare share file for " + packageName);
-                            activity.runOnUiThread(() ->
-                                Toast.makeText(activity, prepareFailedMsg, Toast.LENGTH_SHORT).show()
-                            );
-                            sPreparing.set(false);
-                            return;
-                        }
+                        File shareFile = prepareShareFile(activity, originalFile, packageName);
                         boolean isApks = shareFile.getName().endsWith(".apks");
                         String mimeType = isApks
                             ? "application/zip"

@@ -25,13 +25,17 @@ import com.sevtinge.hyperceiler.common.utils.api.ProjectApi;
 import com.sevtinge.hyperceiler.libhook.utils.api.ContextUtils;
 import com.sevtinge.hyperceiler.libhook.utils.api.ThreadPoolManager;
 import com.sevtinge.hyperceiler.libhook.utils.hookapi.dexkit.DexKit;
+import com.sevtinge.hyperceiler.libhook.utils.hookapi.tool.AppsTool;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -59,6 +63,8 @@ public abstract class BaseLoad {
         Collections.synchronizedList(new ArrayList<>());
     private static final List<String> sHotReloadInitializationFailures =
         Collections.synchronizedList(new ArrayList<>());
+    /** 当前 generation 里已经执行过 init() 的规则类，用于拦下重复注册。 */
+    private static final Set<Class<?>> sInitializedHookClasses = new HashSet<>();
     private static volatile boolean sVerifyingHotReload = false;
     private boolean mDexKitSessionPrepared = false;
     private final List<BaseHook> mPendingDexKitHooks = new ArrayList<>();
@@ -84,6 +90,9 @@ public abstract class BaseLoad {
     public static void beginHookInitialization() {
         synchronized (sGenerationInitializationFailures) {
             sGenerationInitializationFailures.clear();
+        }
+        synchronized (sInitializedHookClasses) {
+            sInitializedHookClasses.clear();
         }
     }
 
@@ -214,13 +223,13 @@ public abstract class BaseLoad {
                 // 这对 SystemUI 这类长生命周期进程尤为重要。
                 Context activeContext = EzXposed.getAppContextOrNull();
                 if (activeContext != null) {
-                    EzResources.inject(activeContext);
+                    AppsTool.ensureHostModuleResources(activeContext);
                     return;
                 }
                 boolean isAndroid = SYSTEM_SERVER.equals(pkgName);
                 ContextUtils.getWaitContext(context -> {
                     if (context != null) {
-                        EzResources.inject(context);
+                        AppsTool.ensureHostModuleResources(context);
                     }
                 }, isAndroid);
             }
@@ -322,7 +331,9 @@ public abstract class BaseLoad {
     }
 
     private void initHookInternal(BaseHook hook, boolean shouldInit) {
-        if (hook == null || !shouldInit) return;
+        if (hook == null) return;
+        if (!shouldInit) { HookDiagnostics.lifecycle(hook,"NOT_APPLICABLE","CONDITION","CONDITION_NOT_MET"); return; }
+        if (!markHookClassInitialized(hook)) return;
         if (hook.useDexKit() && !isSystemServer()) {
             prepareDexKitSession(hook.TAG);
             mPendingDexKitHooks.add(hook);
@@ -330,6 +341,27 @@ public abstract class BaseLoad {
         }
         flushPendingDexKitHooks();
         runHookInit(hook);
+    }
+
+    /**
+     * 同一条规则被 {@code initHook} 注册两次时，只有第一次真正初始化。
+     *
+     * <p>两次 init() 会挂载同一批方法、注册同一批 receiver，而规则内部的实例字段彼此独立：
+     * 谁先谁后会互相覆盖状态（截屏隐藏状态栏就因此在收尾时又把状态栏设回隐藏），因此这里按
+     * 规则类去重，并留下告警，避免同类重复注册悄悄回归。</p>
+     *
+     * @return true 表示这是本 generation 中该规则类的第一次初始化
+     */
+    private boolean markHookClassInitialized(BaseHook hook) {
+        Class<?> hookClass = hook.getClass();
+        synchronized (sInitializedHookClasses) {
+            if (sInitializedHookClasses.add(hookClass)) {
+                return true;
+            }
+        }
+        XposedLog.w(hook.TAG, getPackageName(),
+            "Skip duplicated hook registration: " + hookClass.getName());
+        return false;
     }
 
     private void flushPendingDexKitHooks() {
@@ -355,12 +387,14 @@ public abstract class BaseLoad {
         for (DexKitInitResult result : results) {
             if (result.error != null) {
                 XposedLog.e(result.hook.TAG, getPackageName(), "Skip hook because initDexKit failed", result.error);
+                HookDiagnostics.failure(result.hook.getClass().getName(),"DEXKIT",result.error);
                 recordHookInitializationFailure(result.hook.TAG, result.error);
                 recordHotReloadInitializationFailure(result.hook.TAG, result.error);
                 continue;
             }
             if (!result.shouldInit) {
                 XposedLog.w(result.hook.TAG, getPackageName(), "Skip hook because initDexKit returned false");
+                HookDiagnostics.lifecycle(result.hook,"WAITING","DEXKIT","DEXKIT_DECLINED");
                 continue;
             }
             try {
@@ -372,6 +406,7 @@ public abstract class BaseLoad {
     }
 
     private DexKitInitResult runDexKitInit(BaseHook hook) {
+        HookDiagnostics.lifecycle(hook,"INITIALIZING","DEXKIT","DEXKIT_BEGIN");
         hook.setDexKitInitInProgress(true);
         try {
             return new DexKitInitResult(hook, hook.initDexKit(), null);
@@ -383,11 +418,13 @@ public abstract class BaseLoad {
     }
 
     private void runHookInit(BaseHook hook) {
+        HookDiagnostics.lifecycle(hook,"INITIALIZING","INITIALIZATION","INIT_BEGIN");
         int successBefore = BaseHook.getHookSuccessCount();
         int failureBefore = BaseHook.getHookFailureCount();
-        hook.init();
+        try (var observationScope=HookDiagnostics.scope(hook)) { hook.init(); }
         int success = BaseHook.getHookSuccessCount() - successBefore;
         int failure = BaseHook.getHookFailureCount() - failureBefore;
+        HookDiagnostics.lifecycle(hook,"INITIALIZED","INITIALIZATION","INIT_COMPLETE");
         if (success > 0) {
             if (failure > 0) {
                 logHookFailure(hook, new IllegalStateException(
@@ -406,6 +443,7 @@ public abstract class BaseLoad {
     }
 
     private void logHookFailure(BaseHook hook, Throwable t) {
+        if (hook != null) HookDiagnostics.failure(hook.getClass().getName(),"INITIALIZATION",t);
         String tag = hook != null ? hook.TAG : "UnknownHook";
         if (hook == null && t.getStackTrace().length > 0) {
             // 构造阶段还没有实例，用栈顶类名记录失败来源

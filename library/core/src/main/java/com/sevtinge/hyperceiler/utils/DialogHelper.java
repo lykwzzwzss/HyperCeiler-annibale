@@ -29,7 +29,6 @@ import android.content.DialogInterface;
 import android.view.View;
 
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
-import com.sevtinge.hyperceiler.common.utils.shell.ShellExec;
 import com.sevtinge.hyperceiler.common.utils.shell.ShellInit;
 import com.sevtinge.hyperceiler.core.R;
 import com.sevtinge.hyperceiler.libhook.utils.hookapi.tool.AppsTool;
@@ -102,8 +101,7 @@ public class DialogHelper {
         builder.setView(view);
         builder.setHapticFeedbackEnabled(true);
         builder.setPositiveButton(R.string.safe_mode_cancel, (dialog, which) -> {
-                    ShellExec shellExec = ShellInit.getShell();
-                    shellExec.run("setprop persist.service.hyperceiler.crash.report \"\"").sync();
+                    clearSafeModeState();
                     activity.finish();
                 });
         builder.setNegativeButton(R.string.safe_mode_ok, (dialog, which) -> activity.finish());
@@ -142,6 +140,19 @@ public class DialogHelper {
                 .show();
     }
 
+    /**
+     * 解除安全模式：安全模式由系统属性与 prefs 开关共同决定（任一为 true 即生效），
+     * 因此必须同时清理，否则只清属性仍会一直被判定为安全模式。
+     */
+    private static void clearSafeModeState() {
+        ShellInit.getShell().run("setprop persist.service.hyperceiler.crash.report \"\"").sync();
+        PrefsBridge.removeByApp("prefs_key_system_ui_safe_mode_enable");
+        PrefsBridge.removeByApp("prefs_key_home_safe_mode_enable");
+        PrefsBridge.removeByApp("prefs_key_system_settings_safe_mode_enable");
+        PrefsBridge.removeByApp("prefs_key_security_center_safe_mode_enable");
+        PrefsBridge.removeByApp("prefs_key_demo_safe_mode_enable");
+    }
+
     public static void showSafeModeDialog(Context context, String msg) {
         new AlertDialog.Builder(context)
                 .setTitle(R.string.safe_mode_later_title)
@@ -149,12 +160,7 @@ public class DialogHelper {
                 .setHapticFeedbackEnabled(true)
                 .setCancelable(false)
                 .setPositiveButton(R.string.safe_mode_cancel, (dialog, which) -> {
-                    ShellInit.getShell().run("setprop persist.service.hyperceiler.crash.report \"\"").sync();
-                    PrefsBridge.removeByApp("prefs_key_system_ui_safe_mode_enable");
-                    PrefsBridge.removeByApp("prefs_key_home_safe_mode_enable");
-                    PrefsBridge.removeByApp("prefs_key_system_settings_safe_mode_enable");
-                    PrefsBridge.removeByApp("prefs_key_security_center_safe_mode_enable");
-                    PrefsBridge.removeByApp("prefs_key_demo_safe_mode_enable");
+                    clearSafeModeState();
                     dialog.dismiss();
                 })
                 .setNegativeButton(R.string.safe_mode_ok, (dialog, which) -> dialog.dismiss())
@@ -186,6 +192,39 @@ public class DialogHelper {
 
     public static void showRestartDialog(Context context, String appLabel, String[] packageName) {
         showRestartDialog(context, false, appLabel, packageName);
+    }
+
+    public static void showHomeRestartActions(Activity activity) {
+        new AlertDialog.Builder(activity)
+            .setTitle(R.string.hyperceiler_restart_quick)
+            .setItems(new CharSequence[]{activity.getString(R.string.home_restart_launcher),
+                activity.getString(R.string.home_restart_zygote)}, (dialog, which) -> {
+                    if (which == 0) showRestartDialog(activity, "com.miui.home");
+                    else if (which == 1) showRestartZygoteDialog(activity);
+                })
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
+    }
+
+    public static void showRestartZygoteDialog(Activity activity) {
+        new AlertDialog.Builder(activity)
+            .setTitle(R.string.home_restart_zygote)
+            .setMessage(R.string.home_restart_zygote_confirm)
+            .setHapticFeedbackEnabled(true)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok, (dialog, which) ->
+                ThreadUtils.postOnBackgroundThread(() -> {
+                    boolean success = false;
+                    try {
+                        if (checkRootPermission() == 0) {
+                            success = ShellInit.getShell().run("setprop ctl.restart zygote").sync().isResult();
+                        }
+                    } catch (RuntimeException ignored) { /* Report command failure on the UI thread. */ }
+                    if (!success) ThreadUtils.postOnMainThread(() -> {
+                        if (!activity.isFinishing() && !activity.isDestroyed()) showAlertDialog(activity, true, true);
+                    });
+                }))
+            .show();
     }
 
     public static void showRestartSystemDialog(Context context) {

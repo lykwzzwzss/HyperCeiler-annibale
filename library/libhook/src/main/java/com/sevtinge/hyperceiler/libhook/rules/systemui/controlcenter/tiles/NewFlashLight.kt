@@ -90,9 +90,13 @@ object NewFlashLight : TileUtils() {
         }
 
         // Hook 相关方法
-        initBrightnessControllerHook()
-        hookBrightnessControl()
-        hookBrightnessUtils()
+        runCatching { initBrightnessControllerHook() }
+            .onFailure { XposedLog.e(TAG, "initBrightnessControllerHook 失败", it) }
+        runCatching { hookBrightnessControl() }
+            .onFailure { XposedLog.e(TAG, "hookBrightnessControl 失败", it) }
+        runCatching { hookBrightnessUtils() }
+            .onFailure { XposedLog.e(TAG, "hookBrightnessUtils 失败", it) }
+
 
         val restoredContext = getHotReloadRuntimeState(STATE_CONTEXT, Context::class.java)
         val restoredController = getHotReloadRuntimeState(STATE_CONTROLLER, Any::class.java)
@@ -146,6 +150,7 @@ object NewFlashLight : TileUtils() {
             return
         }
 
+
         brightnessObserver = object : ContentObserver(Handler(context.mainLooper)) {
             override fun onChange(selfChange: Boolean, uri: Uri?) {
                 super.onChange(selfChange, uri)
@@ -154,6 +159,7 @@ object NewFlashLight : TileUtils() {
                 val active = isFlashLightEnabled(context) && (torchStrength != null || legacyAvailable)
                 if (active != isHook) flashSession++
                 isHook = active
+
 
                 if (isHook) {
                     val brightness = getFlashBrightness(context)
@@ -282,6 +288,7 @@ object NewFlashLight : TileUtils() {
                 // 计算亮度值
                 val brightness = calculateBrightness(brightnessUtils, value, min, max)
 
+
                 if (brightness > 0) {
                     lastFlash = brightness
                     writeFile(brightness)
@@ -399,13 +406,18 @@ object NewFlashLight : TileUtils() {
     /**
      * 读取最大亮度值
      */
+    @Volatile
+    private var cachedMaxBrightness = -1
+
     private fun getMaxBrightness(): Int {
         torchStrength?.let { return it.maxLevel }
         return try {
-            val result = ShellUtils.rootExecCmd("cat $MAX_BRIGHTNESS")
-            result.trim().toInt()
+            val value = ShellUtils.rootExecCmd("cat $MAX_BRIGHTNESS").trim().toInt()
+            cachedMaxBrightness = value
+            value
         } catch (_: Exception) {
-            XposedLog.w(TAG, "Max brightness file not found: $MAX_BRIGHTNESS")
+            XposedLog.e(TAG, "读取 max_brightness 失败，回退 255: $MAX_BRIGHTNESS")
+            cachedMaxBrightness = 255
             255
         }
     }

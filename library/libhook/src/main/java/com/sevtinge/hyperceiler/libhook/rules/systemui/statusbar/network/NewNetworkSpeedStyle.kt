@@ -27,6 +27,7 @@ import android.widget.TextView
 import com.sevtinge.hyperceiler.common.log.XposedLog
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge
 import com.sevtinge.hyperceiler.libhook.base.BaseHook
+import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.battery.BatteryDetailIndicator
 import com.sevtinge.hyperceiler.libhook.utils.api.DisplayUtils.dp2px
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.getObjectField
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.getObjectFieldOrNull
@@ -65,7 +66,7 @@ object NewNetworkSpeedStyle : BaseHook() {
         Constructors.find(nsvCls)
             .toList().createAfterHooks { param ->
                     val meter = param.thisObject as View
-                    if (meter.getTag(viewInitedTag) != null || "slot_text_icon" == meter.tag) {
+                    if (meter.getTag(viewInitedTag) != null || "slot_text_icon" == meter.tag || BatteryDetailIndicator.isCreatingCustomIcon) {
                         return@createAfterHooks
                     }
                     meter.setTag(viewInitedTag, true)
@@ -86,6 +87,10 @@ object NewNetworkSpeedStyle : BaseHook() {
                             v: View, left: Int, top: Int, right: Int, bottom: Int,
                             oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int
                         ) {
+                            if ("slot_text_icon" == meter.tag) {
+                                v.removeOnLayoutChangeListener(this)
+                                return
+                            }
                             try {
                                 val number = meter.getObjectFieldOrNull("mNetworkSpeedNumberText") as? TextView
                                 val unit = meter.getObjectFieldOrNull("mNetworkSpeedUnitText") as? TextView
@@ -111,9 +116,12 @@ object NewNetworkSpeedStyle : BaseHook() {
                 it.name in listOf("onFinishInflate", "onDensityOrFontScaleChanged", "onMiuiThemeChanged") || it.name.startsWith("updateResources")
             }.createAfterHooks {
                 val meter = it.thisObject as? View
-                val number = meter?.getObjectField("mNetworkSpeedNumberText") as? TextView
-                val unit = meter?.getObjectField("mNetworkSpeedUnitText") as? TextView
-                if (meter != null && number != null && unit != null) {
+                if (meter == null || "slot_text_icon" == meter.tag) {
+                    return@createAfterHooks
+                }
+                val number = meter.getObjectField("mNetworkSpeedNumberText") as? TextView
+                val unit = meter.getObjectField("mNetworkSpeedUnitText") as? TextView
+                if (number != null && unit != null) {
                     applyStyle(meter, number, unit)
                 }
             }

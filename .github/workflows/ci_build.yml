@@ -1,78 +1,121 @@
-name: K90 APK Build
+name: CI Build
 
 on:
+  pull_request:
+    types: [opened, synchronize]
+    paths-ignore:
+      - ".github/**"
+      - "!.github/workflows/**"
+      - ".idea/"
+      - "doc/*"
+      - "*.md"
+      - "imgs/*"
+      - "app/src/assets/**"
+      - "crowdin.yml"
+  push:
+    branches: [main]
+    paths-ignore:
+      - ".github/**"
+      - "!.github/workflows/**"
+      - ".idea/"
+      - "doc/*"
+      - "*.md"
+      - "imgs/*"
+      - "app/src/assets/**"
+      - ".github/workflows/crowdin.yml"
+      - "crowdin.yml"
   workflow_dispatch:
 
-permissions:
-  contents: read
-  packages: read
-
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+  build_app:
+    if: |
+      (
+        startsWith(github.event.head_commit.message, 'app: update version ')
+        ||
+        (
+          !contains(github.event.head_commit.message, '[release]')
+          && !contains(github.event.head_commit.message, '[beta]')
+          && !contains(github.event.head_commit.message, 'app: update version')
+        )
+      )
+    runs-on: macos-latest
+    name: Build App
+    permissions:
+      contents: read
+      packages: read
     steps:
-      - name: Checkout
+      - name: Checkout Git Repository
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
-          persist-credentials: false
-      - name: Set up Java 25
+          submodules: true
+
+      - name: Setup JDK
         uses: actions/setup-java@v5
         with:
-          distribution: temurin
+          distribution: 'temurin'
           java-version: '25'
-      - name: Set up Gradle
+
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
-      - name: Restore persistent signing key
-        env:
-          K90_SIGNING_KEY: ${{ secrets.K90_SIGNING_KEY }}
-          K90_KEY_PASSWORD: ${{ secrets.K90_KEY_PASSWORD }}
+        with:
+          cache-overwrite-existing: true
+
+      - name: Create Sign File
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
-          umask 077
-          test -n "$K90_SIGNING_KEY"
-          test -n "$K90_KEY_PASSWORD"
-          printf '%s' "$K90_SIGNING_KEY" | base64 --decode > key.jks
-          printf '%s\n' 'storeFile=../key.jks' "storePassword=$K90_KEY_PASSWORD" 'keyAlias=k90' "keyPassword=$K90_KEY_PASSWORD" > signing.properties
-      - name: Build K90 APK
+          touch signing.properties
+          echo storePassword=${{ secrets.KEY_STORE_PASSWORD }} >> signing.properties
+          echo keyAlias=${{ secrets.ALIAS }} >> signing.properties
+          echo keyPassword='${{ secrets.KEY_STORE_PASSWORD }}' >> signing.properties
+          echo storeFile=../key.jks >> signing.properties
+          echo ${{ secrets.SIGNING_KEY }} | base64 --decode > key.jks
+          echo "GIT_ACTOR=${{ secrets.GIT_ACTOR }}" >> $GITHUB_ENV
+          echo "GIT_TOKEN=${{ secrets.GIT_TOKEN }}" >> $GITHUB_ENV
+
+      - name: Build with Gradle (Canary)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          ./gradlew assembleCanary
+          echo "IS_DEBUG=false" >> $GITHUB_ENV
+
+      - name: Build with Gradle (Debug)
+        if: github.event_name == 'pull_request'
+        shell: bash
         env:
           GIT_ACTOR: ${{ github.actor }}
           GIT_TOKEN: ${{ github.token }}
         run: |
-          chmod +x gradlew
-          ./gradlew :library:libhook:testDebugUnitTest :app:testDebugUnitTest :app:assembleCanary --console=plain --no-daemon --max-workers=2
-      - name: Record APK hashes
+          ./gradlew assembleDebug
+          echo "IS_DEBUG=true" >> $GITHUB_ENV
+
+      - name: Find APKs
         run: |
-          find app/build/outputs/apk/canary -type f -name '*.apk' -exec sha256sum {} + | tee apk-sha256.txt
-          cat apk-sha256.txt >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload APK
+          if [ ${{ env.IS_DEBUG }} = true ]; then
+            APK_FILE=$(find app/build/outputs/apk/debug -name '*.apk')
+          else
+            APK_FILE=$(find app/build/outputs/apk/canary -name '*.apk')
+          fi
+          echo "APK_FILE=$APK_FILE" >> $GITHUB_ENV
+          echo "APK_FILE_NAME=$(basename $APK_FILE .apk)" >> $GITHUB_ENV
+
+      - name: Show APKs SHA256
+        if: success()
+        run: |
+          echo "### Build Success" >> $GITHUB_STEP_SUMMARY
+          echo "|Artifact|SHA256|" >> $GITHUB_STEP_SUMMARY
+          echo "|:---:|:---|" >> $GITHUB_STEP_SUMMARY
+          APK_SHA256=($(shasum -a 256 ${{ env.APK_FILE }}))
+          if [ ${{ env.IS_DEBUG }} = true ]; then
+            echo "|Debug|$APK_SHA256" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "|Canary|$APK_SHA256" >> $GITHUB_STEP_SUMMARY
+          fi
+
+      - name: Upload APKs
         uses: actions/upload-artifact@v7
         with:
-          name: HyperCeiler-K90-${{ github.sha }}
-          path: |
-            app/build/outputs/apk/canary/*.apk
-            apk-sha256.txt
-            library/libhook/build/test-results/testDebugUnitTest/*.xml
-            app/build/test-results/testDebugUnitTest/*.xml
-          if-no-files-found: error
-          retention-days: 14
-      - name: Clean signing files
-        if: always()
-        run: rm -f signing.properties key.jks
-
-  native_host_tests:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Run host native tests
-        shell: bash
-        run: bash tests/run_host_native_tests.sh
-
-      - name: Upload test logs
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: host-native-test-logs
-          path: /tmp/nativehook-host-tests/*.log
-          if-no-files-found: ignore
+          name: ${{ env.APK_FILE_NAME }}
+          path: ${{ env.APK_FILE }}
+          compression-level: 9

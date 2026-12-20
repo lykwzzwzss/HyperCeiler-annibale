@@ -32,6 +32,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.sevtinge.hyperceiler.common.log.XposedLog;
+import com.sevtinge.hyperceiler.common.utils.prefs.PrefsChangeObserver;
+import com.sevtinge.hyperceiler.libhook.BuildConfig;
 import com.sevtinge.hyperceiler.libhook.utils.hookapi.dexkit.DexKit;
 import com.sevtinge.hyperceiler.libhook.utils.hookapi.dexkit.IDexKit;
 import com.sevtinge.hyperceiler.libhook.utils.hookapi.dexkit.IDexKitList;
@@ -39,6 +41,7 @@ import com.sevtinge.hyperceiler.libhook.utils.hookapi.dexkit.IDexKitList;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -161,7 +164,11 @@ public abstract class BaseHook {
                                                                @NonNull ContentObserver observer) {
         registerHotReloadCleanup(() -> {
             try {
-                resolver.unregisterContentObserver(observer);
+                if (observer instanceof PrefsChangeObserver prefsObserver) {
+                    prefsObserver.unregister(resolver);
+                } else {
+                    resolver.unregisterContentObserver(observer);
+                }
             } catch (IllegalArgumentException ignored) {
                 // 同上。
             }
@@ -779,6 +786,33 @@ public abstract class BaseHook {
         }
     }
 
+    static String diagnosticExecutable(java.lang.reflect.Executable method) {
+        try {
+            StringBuilder out=new StringBuilder(method.getDeclaringClass().getName()).append('#').append(method.getName()).append('(');
+            for(Class<?> type:method.getParameterTypes())out.append(type.getName()).append(';');
+            return out.append(')').toString();
+        } catch(Throwable unavailable) { return "executable-signature-unavailable"; }
+    }
+
+    private static String diagnosticSignature(Class<?> owner,String name,Object[] args) {
+        StringBuilder signature=new StringBuilder(owner.getName()).append('#').append(name).append('(');
+        for(int i=0;i+1<args.length;i++){
+            Object value=args[i];
+            signature.append(value instanceof Class<?> type?type.getName():value instanceof String text?text:"?").append(';');
+        }
+        return signature.append(')').toString();
+    }
+
+    private static XposedInterface.HookHandle diagnosedMethod(Class<?> clazz, String name, Object[] args) {
+        var observation=HookDiagnostics.observation(diagnosticSignature(clazz,name,args));
+        return HookDiagnostics.install(observation, () -> Hooks.findAndHookMethod(clazz,name,HookDiagnostics.observeArgs(observation,args)));
+    }
+
+    private static XposedInterface.HookHandle diagnosedConstructor(Class<?> clazz, Object[] args) {
+        var observation=HookDiagnostics.observation(diagnosticSignature(clazz,"<init>",args));
+        return HookDiagnostics.install(observation, () -> Hooks.findAndHookConstructor(clazz,HookDiagnostics.observeArgs(observation,args)));
+    }
+
     // ==================== Hook 方法 ====================
 
     /**
@@ -869,6 +903,7 @@ public abstract class BaseHook {
         Class<?> clazz = findClassIfExists(className);
         if (clazz == null) {
             XposedLog.w(BaseLoad.getTag(), "findAndChainMethod: class not found: " + className);
+            HookDiagnostics.event(HookDiagnostics.owner()+"/"+className,className,"FAILED","CLASS_RESOLUTION","CLASS_NOT_FOUND","Required Hook target class was not resolved");
             return null;
         }
         return trackHookResult(Hooks.findAndHookMethod(clazz, methodName, args));
@@ -884,6 +919,7 @@ public abstract class BaseHook {
         Class<?> clazz = findClassIfExists(className);
         if (clazz == null) {
             XposedLog.w(BaseLoad.getTag(), "findAndChainMethod: class not found: " + className);
+            HookDiagnostics.event(HookDiagnostics.owner()+"/"+className,className,"FAILED","CLASS_RESOLUTION","CLASS_NOT_FOUND","Required Hook target class was not resolved");
             return null;
         }
         return trackHookResult(HookBridge.findAndInterceptMethod(clazz, methodName, priority, exceptionMode, args));
@@ -898,6 +934,7 @@ public abstract class BaseHook {
         Class<?> clazz = findClassIfExists(className);
         if (clazz == null) {
             XposedLog.w(BaseLoad.getTag(), "findAndChainMethod: class not found: " + className);
+            HookDiagnostics.event(HookDiagnostics.owner()+"/"+className,className,"FAILED","CLASS_RESOLUTION","CLASS_NOT_FOUND","Required Hook target class was not resolved");
             return null;
         }
         Object[] argsAndHook = Arrays.copyOf(args, args.length + 1);
@@ -916,6 +953,7 @@ public abstract class BaseHook {
         Class<?> clazz = findClassIfExists(className);
         if (clazz == null) {
             XposedLog.w(BaseLoad.getTag(), "findAndChainMethod: class not found: " + className);
+            HookDiagnostics.event(HookDiagnostics.owner()+"/"+className,className,"FAILED","CLASS_RESOLUTION","CLASS_NOT_FOUND","Required Hook target class was not resolved");
             return null;
         }
         Object[] argsAndHook = Arrays.copyOf(args, args.length + 1);
@@ -967,6 +1005,7 @@ public abstract class BaseHook {
         Class<?> clazz = findClassIfExists(className);
         if (clazz == null) {
             XposedLog.w(BaseLoad.getTag(), "findAndChainConstructor: class not found: " + className);
+            HookDiagnostics.event(HookDiagnostics.owner()+"/"+className,className,"FAILED","CLASS_RESOLUTION","CLASS_NOT_FOUND","Required Hook target class was not resolved");
             return null;
         }
         return trackHookResult(Hooks.findAndHookConstructor(clazz, args));
@@ -981,6 +1020,7 @@ public abstract class BaseHook {
         Class<?> clazz = findClassIfExists(className);
         if (clazz == null) {
             XposedLog.w(BaseLoad.getTag(), "findAndChainConstructor: class not found: " + className);
+            HookDiagnostics.event(HookDiagnostics.owner()+"/"+className,className,"FAILED","CLASS_RESOLUTION","CLASS_NOT_FOUND","Required Hook target class was not resolved");
             return null;
         }
         return trackHookResult(HookBridge.findAndInterceptConstructor(clazz, priority, exceptionMode, args));
@@ -994,6 +1034,7 @@ public abstract class BaseHook {
         Class<?> clazz = findClassIfExists(className);
         if (clazz == null) {
             XposedLog.w(BaseLoad.getTag(), "findAndChainConstructor: class not found: " + className);
+            HookDiagnostics.event(HookDiagnostics.owner()+"/"+className,className,"FAILED","CLASS_RESOLUTION","CLASS_NOT_FOUND","Required Hook target class was not resolved");
             return null;
         }
         Object[] argsAndHook = Arrays.copyOf(args, args.length + 1);
@@ -1011,6 +1052,7 @@ public abstract class BaseHook {
         Class<?> clazz = findClassIfExists(className);
         if (clazz == null) {
             XposedLog.w(BaseLoad.getTag(), "findAndChainConstructor: class not found: " + className);
+            HookDiagnostics.event(HookDiagnostics.owner()+"/"+className,className,"FAILED","CLASS_RESOLUTION","CLASS_NOT_FOUND","Required Hook target class was not resolved");
             return null;
         }
         Object[] argsAndHook = Arrays.copyOf(args, args.length + 1);
@@ -1021,6 +1063,7 @@ public abstract class BaseHook {
     public static Set<XposedInterface.HookHandle> chainAllMethods(Class<?> clazz, String methodName, XposedInterface.Hooker hooker) {
         Set<XposedInterface.HookHandle> handles = new LinkedHashSet<>();
         for (Method method : Methods.find(clazz).filterByName(methodName).toList()) {
+            if (Modifier.isAbstract(method.getModifiers())) continue;
             handles.add(Hooks.intercept(method, hooker));
         }
         return handles;
@@ -1121,6 +1164,7 @@ public abstract class BaseHook {
         Class<?> clazz = findClassIfExists(className);
         if (clazz == null) {
             XposedLog.w(BaseLoad.getTag(), "findAndHookConstructor: class not found: " + className);
+            HookDiagnostics.event(HookDiagnostics.owner()+"/"+className,className,"FAILED","CLASS_RESOLUTION","CLASS_NOT_FOUND","Required Hook target class was not resolved");
             return null;
         }
         return trackHookResult(Hooks.findAndHookConstructor(clazz, args));
@@ -1134,6 +1178,7 @@ public abstract class BaseHook {
         Class<?> clazz = findClassIfExists(className, classLoader);
         if (clazz == null) {
             XposedLog.w(BaseLoad.getTag(), "findAndHookConstructor: class not found: " + className);
+            HookDiagnostics.event(HookDiagnostics.owner()+"/"+className,className,"FAILED","CLASS_RESOLUTION","CLASS_NOT_FOUND","Required Hook target class was not resolved");
             return null;
         }
         return trackHookResult(Hooks.findAndHookConstructor(clazz, args));
@@ -1171,6 +1216,7 @@ public abstract class BaseHook {
         Class<?> clazz = findClassIfExists(className);
         if (clazz == null) {
             XposedLog.w(BaseLoad.getTag(), "findAndReplaceMethod: class not found: " + className);
+            HookDiagnostics.event(HookDiagnostics.owner()+"/"+className,className,"FAILED","CLASS_RESOLUTION","CLASS_NOT_FOUND","Required Hook target class was not resolved");
             return null;
         }
         return trackHookResult(Hooks.findAndHookMethod(clazz, methodName, args));
@@ -1189,6 +1235,7 @@ public abstract class BaseHook {
         Class<?> clazz = findClassIfExists(className, classLoader);
         if (clazz == null) {
             XposedLog.w(BaseLoad.getTag(), "findAndReplaceMethod: class not found: " + className);
+            HookDiagnostics.event(HookDiagnostics.owner()+"/"+className,className,"FAILED","CLASS_RESOLUTION","CLASS_NOT_FOUND","Required Hook target class was not resolved");
             return null;
         }
         return trackHookResult(Hooks.findAndHookMethod(clazz, methodName, args));
@@ -1218,6 +1265,7 @@ public abstract class BaseHook {
         Class<?> clazz = findClassIfExists(className);
         if (clazz == null) {
             XposedLog.w(BaseLoad.getTag(), "hookAllMethods: class not found: " + className);
+            HookDiagnostics.event(HookDiagnostics.owner()+"/"+className,className,"FAILED","CLASS_RESOLUTION","CLASS_NOT_FOUND","Required Hook target class was not resolved");
             return java.util.Collections.emptyList();
         }
         return hookAllMethods(clazz, methodName, callback);
@@ -1232,6 +1280,7 @@ public abstract class BaseHook {
         Class<?> clazz = classLoader == null ? findClassIfExists(className) : findClassIfExists(className, classLoader);
         if (clazz == null) {
             XposedLog.w(BaseLoad.getTag(), "hookAllMethods: class not found: " + className);
+            HookDiagnostics.event(HookDiagnostics.owner()+"/"+className,className,"FAILED","CLASS_RESOLUTION","CLASS_NOT_FOUND","Required Hook target class was not resolved");
             return java.util.Collections.emptyList();
         }
         return hookAllMethods(clazz, methodName, callback);
@@ -1259,6 +1308,7 @@ public abstract class BaseHook {
         Class<?> clazz = findClassIfExists(className);
         if (clazz == null) {
             XposedLog.w(BaseLoad.getTag(), "hookAllConstructors: class not found: " + className);
+            HookDiagnostics.event(HookDiagnostics.owner()+"/"+className,className,"FAILED","CLASS_RESOLUTION","CLASS_NOT_FOUND","Required Hook target class was not resolved");
             return java.util.Collections.emptyList();
         }
         return hookAllConstructors(clazz, callback);
@@ -1324,10 +1374,12 @@ public abstract class BaseHook {
      * }</pre>
      */
     protected final void debugProtect(String where, ThrowableRunnable action) {
-        try {
-            action.run();
-        } catch (Throwable t) {
-            debugCallbackError(where, t);
+        if (BuildConfig.BUILD_TYPE == "debug") {
+            try {
+                action.run();
+            } catch (Throwable t) {
+                debugCallbackError(where, t);
+            }
         }
     }
 

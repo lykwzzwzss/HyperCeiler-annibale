@@ -1,10 +1,12 @@
 package com.sevtinge.hyperceiler.common.utils.prefs;
 
 import android.content.Context;
+import android.content.ContentResolver;
 import android.content.SharedPreferences;
 import android.database.ContentObserver;
 import android.net.Uri;
 import android.os.Handler;
+import android.os.SystemClock;
 
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 import com.sevtinge.hyperceiler.common.utils.api.ProjectApi;
@@ -46,6 +48,7 @@ public class PrefsChangeObserver extends ContentObserver implements SharedPrefer
         this.name = PrefToUri.normalizeName(name);
         prefType = type;
         this.autoApplyChange = autoApplyChange;
+        remotePrefs = getRemotePrefsForHook();
         remoteListenerRegistered = registerRemoteListenerIfAvailable();
 
         Uri uri = resolveObserverUri(type, this.name);
@@ -77,6 +80,17 @@ public class PrefsChangeObserver extends ContentObserver implements SharedPrefer
         }
         remotePrefs.registerOnSharedPreferenceChangeListener(this);
         return true;
+    }
+
+    public void unregister(ContentResolver resolver) {
+        closed = true;
+        if (remoteListenerRegistered) {
+            remotePrefs.unregisterOnSharedPreferenceChangeListener(this);
+        }
+        if (handler != null) {
+            handler.removeCallbacksAndMessages(this);
+        }
+        resolver.unregisterContentObserver(this);
     }
 
     @Override
@@ -150,7 +164,7 @@ public class PrefsChangeObserver extends ContentObserver implements SharedPrefer
             onChange(type, uri, changedName, def);
         };
         if (handler != null) {
-            handler.post(callback);
+            handler.postAtTime(callback, this, SystemClock.uptimeMillis());
         } else {
             callback.run();
         }

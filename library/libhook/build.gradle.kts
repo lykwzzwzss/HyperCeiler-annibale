@@ -20,6 +20,7 @@ android {
 
     defaultConfig {
         minSdk = 35
+        consumerProguardFiles("diagnostics-rules.pro")
 
         buildConfigField("String", "APP_MODULE_ID", "\"com.sevtinge.hyperceiler\"")
     }
@@ -33,6 +34,11 @@ android {
         release {}
         create("beta") {}
         create("canary") {}
+    }
+    lint {
+        toolchain {
+            languageVersion = JavaLanguageVersion.of(25)
+        }
     }
 }
 

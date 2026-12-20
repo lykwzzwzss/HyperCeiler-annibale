@@ -19,7 +19,7 @@
 package com.sevtinge.hyperceiler.log.db;
 
 import android.content.Context;
-import android.util.Log;
+import com.sevtinge.hyperceiler.common.log.ModuleLog;
 
 import androidx.room.Room;
 
@@ -42,36 +42,55 @@ public class LogRepository {
     private static final String DATABASE_NAME = "hyperceiler_logs.db";
     private static volatile LogRepository sInstance;
 
-    private final LogDao mLogDao;
+    private volatile LogDatabase mDatabase;
+    private volatile LogDao mLogDao;
+    private volatile com.sevtinge.hyperceiler.diagnostics.DiagnosticDao mDiagnosticDao;
+    private final Object mDbLock = new Object();
     private final Context mAppContext;
     // 专用线程池，处理数据库的写入和删除，避免阻塞主线程
     private final ExecutorService mIoExecutor;
 
     private LogRepository(Context context) {
-        Context appContext = context.getApplicationContext();
-        // Room opens the database lazily; ensure its parent exists before any DAO task can run.
-        File databaseDir = appContext.getDatabasePath(DATABASE_NAME).getParentFile();
-        if (databaseDir == null || (!databaseDir.isDirectory()
-            && !databaseDir.mkdirs() && !databaseDir.isDirectory())) {
-            AndroidLog.e(TAG, "Failed to create database directory: " + databaseDir);
-        }
-
-        // 1. 初始化 Room 数据库 (全项目仅此一处)
-        LogDatabase db = Room.databaseBuilder(
-                appContext,
-                LogDatabase.class,
-                DATABASE_NAME
-            )
-            .fallbackToDestructiveMigration() // 版本升级时如果字段不匹配，直接重建表
-            .build();
-
-        mLogDao = db.logDao();
-        mAppContext = appContext;
+        mAppContext = context.getApplicationContext();
         mIoExecutor = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "LogDbThread");
             t.setPriority(Thread.NORM_PRIORITY);
             return t;
         });
+    }
+
+    private LogDatabase ensureDatabase() {
+        LogDatabase db = mDatabase;
+        if (db != null) {
+            return db;
+        }
+        synchronized (mDbLock) {
+            db = mDatabase;
+            if (db != null) {
+                return db;
+            }
+            // Room opens the database lazily; ensure its parent exists before any DAO task can run.
+            File databaseDir = mAppContext.getDatabasePath(DATABASE_NAME).getParentFile();
+            if (databaseDir == null || (!databaseDir.isDirectory()
+                && !databaseDir.mkdirs() && !databaseDir.isDirectory())) {
+                ModuleLog.e(TAG, "Failed to create database directory: " + databaseDir);
+            }
+
+            // 1. 初始化 Room 数据库 (全项目仅此一处)
+            db = Room.databaseBuilder(
+                    mAppContext,
+                    LogDatabase.class,
+                    DATABASE_NAME
+                )
+                .addMigrations(LogDatabase.DIAGNOSTICS_MIGRATION)
+                .fallbackToDestructiveMigration() // 版本升级时如果字段不匹配，直接重建表
+                .build();
+
+            mLogDao = db.logDao();
+            mDiagnosticDao = db.diagnosticDao();
+            mDatabase = db;
+            return db;
+        }
     }
 
     /**
@@ -97,7 +116,13 @@ public class LogRepository {
     /**
      * 获取 DAO 接口
      */
+    public com.sevtinge.hyperceiler.diagnostics.DiagnosticDao getDiagnosticDao() {
+        ensureDatabase();
+        return mDiagnosticDao;
+    }
+
     public LogDao getDao() {
+        ensureDatabase();
         return mLogDao;
     }
 
@@ -106,28 +131,28 @@ public class LogRepository {
      * 异步插入单条日志
      */
     public void insertLog(LogEntry entry) {
-        executeIo("insert log", () -> mLogDao.insert(entry));
+        executeIo("insert log", () -> getDao().insert(entry));
     }
 
     /**
      * 异步清空指定模块日志
      */
     public void deleteLogsByModule(String module) {
-        executeIo("delete module logs", () -> mLogDao.deleteByModule(module));
+        executeIo("delete module logs", () -> getDao().deleteByModule(module));
     }
 
     /**
      * 异步清空所有日志
      */
     public void clearAllLogs() {
-        executeIo("clear all logs", mLogDao::clearAll);
+        executeIo("clear all logs", () -> { getDao().clearAll(); getDiagnosticDao().clear(); });
     }
 
     /**
      * 自动裁剪日志，防止数据库过大 (保留最近 5000 条)
      */
     public void autoTrim() {
-        executeIo("auto-trim logs", mLogDao::autoTrim);
+        executeIo("auto-trim logs", () -> getDao().autoTrim());
     }
 
     /**
@@ -139,7 +164,7 @@ public class LogRepository {
 
     public List<LogEntry> getLogsByModuleForExportSync(String module) {
         try {
-            return mIoExecutor.submit(() -> mLogDao.getLogsByModuleForExport(module))
+            return mIoExecutor.submit(() -> getDao().getLogsByModuleForExport(module))
                 .get(5, TimeUnit.SECONDS);
         } catch (Exception e) {
             AndroidLog.e(TAG, "Failed to query logs for export: " + module, e);
@@ -149,7 +174,7 @@ public class LogRepository {
 
     public List<LogEntry> getLogsByModulePageForExportSync(String module, int limit, int offset) {
         try {
-            return mIoExecutor.submit(() -> mLogDao.getLogsByModulePageForExport(module, limit, offset))
+            return mIoExecutor.submit(() -> getDao().getLogsByModulePageForExport(module, limit, offset))
                 .get(5, TimeUnit.SECONDS);
         } catch (Exception e) {
             AndroidLog.e(TAG, "Failed to query paged logs for export: " + module, e);
@@ -164,7 +189,7 @@ public class LogRepository {
         int offset
     ) {
         try {
-            return mIoExecutor.submit(() -> mLogDao.getLogsByModuleAndSourceGroupPageForExport(module, sourceGroup, limit, offset))
+            return mIoExecutor.submit(() -> getDao().getLogsByModuleAndSourceGroupPageForExport(module, sourceGroup, limit, offset))
                 .get(5, TimeUnit.SECONDS);
         } catch (Exception e) {
             AndroidLog.e(TAG, "Failed to query paged logs for export: " + module + ", " + sourceGroup, e);
@@ -185,9 +210,9 @@ public class LogRepository {
     public void clearLogs(String module) {
         executeIo("clear logs", () -> {
             if (module == null) {
-                mLogDao.clearAll();
+                getDao().clearAll();
             } else {
-                mLogDao.deleteByModule(module);
+                getDao().deleteByModule(module);
             }
         });
     }
@@ -196,7 +221,7 @@ public class LogRepository {
      * 自动裁剪数据库，防止无限增长
      */
     public void trimDatabase() {
-        executeIo("trim database", mLogDao::autoTrim);
+        executeIo("trim database", () -> getDao().autoTrim());
     }
 
     private void executeIo(String operation, Runnable task) {
@@ -206,11 +231,11 @@ public class LogRepository {
                     task.run();
                 } catch (RuntimeException e) {
                     // AndroidLog is persisted by this repository; logging through it here would enqueue forever.
-                    Log.e(TAG, "Failed to " + operation, e);
+                    ModuleLog.e(TAG, "Failed to " + operation, e);
                 }
             });
         } catch (RuntimeException e) {
-            Log.e(TAG, "Failed to schedule " + operation, e);
+            ModuleLog.e(TAG, "Failed to schedule " + operation, e);
         }
     }
 

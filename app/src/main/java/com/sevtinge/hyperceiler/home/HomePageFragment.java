@@ -104,6 +104,9 @@ public class HomePageFragment extends BasePreferenceFragment implements OnComple
     private HeaderAdapter mHeaderAdapter;
     private ProxyHeaderViewAdapter mProxyAdapter;
     private String mLastHomeStateSignature;
+    private boolean mSkipNextResumeStateCheck;
+    private boolean mSearchHistoryInitialized;
+    private Runnable mDeferredPreloadTask;
 
     private SearchHistorySPUtils mSearchHistorySPUtils;
     private HandlerThread mSearchThread;
@@ -285,9 +288,13 @@ public class HomePageFragment extends BasePreferenceFragment implements OnComple
     @Override
     public void onResume() {
         super.onResume();
-        String currentSignature = HeaderManager.computeHomeStateSignature(getContext());
-        if (!Objects.equals(mLastHomeStateSignature, currentSignature)) {
-            buildAdapter();
+        if (mSkipNextResumeStateCheck) {
+            mSkipNextResumeStateCheck = false;
+        } else {
+            String currentSignature = HeaderManager.computeHomeStateSignature(getContext());
+            if (!Objects.equals(mLastHomeStateSignature, currentSignature)) {
+                buildAdapter();
+            }
         }
         if (HomePageBannerManager.needsRefresh()) {
             scheduleHeaderRefresh();
@@ -298,6 +305,7 @@ public class HomePageFragment extends BasePreferenceFragment implements OnComple
     @Override
     public void onPause() {
         super.onPause();
+        mSkipNextResumeStateCheck = false;
         stopTipAutoRefresh();
     }
 
@@ -326,7 +334,7 @@ public class HomePageFragment extends BasePreferenceFragment implements OnComple
             mSearchHistoryFl.removeAllViews();
             setSearchHistoryVisiable(false);
         });
-        initSearchHistoryView();
+        mSearchHistoryInitialized = false;
         return v;
     }
 
@@ -445,6 +453,10 @@ public class HomePageFragment extends BasePreferenceFragment implements OnComple
         mAnchorView.setOnClickListener(v -> {
             if (isClicking || mIsInActionMode) return;
             isClicking = true;
+            if (!mSearchHistoryInitialized) {
+                mSearchHistoryInitialized = true;
+                initSearchHistoryView();
+            }
             ensureSearchHandler();
             if (mListView != null) {
                 mListView.setVisibility(View.GONE);
@@ -486,6 +498,10 @@ public class HomePageFragment extends BasePreferenceFragment implements OnComple
 
     private void scheduleHeaderRefresh() {
         mMainHandler.removeCallbacks(mRefreshHeaderTask);
+        if (mDeferredPreloadTask != null) {
+            mMainHandler.removeCallbacks(mDeferredPreloadTask);
+            mDeferredPreloadTask = null;
+        }
         if (mListView != null) {
             mListView.removeCallbacks(mRefreshHeaderTask);
             mListView.post(mRefreshHeaderTask);
@@ -519,8 +535,9 @@ public class HomePageFragment extends BasePreferenceFragment implements OnComple
             return;
         }
 
-        List<Header> displayHeaders = HeaderManager.getDisplayHeaders(context, mHeaders);
-        mLastHomeStateSignature = HeaderManager.computeHomeStateSignature(context);
+        List<Header> displayHeaders = HeaderManager.filterDisplayHeaders(mHeaders);
+        mLastHomeStateSignature = HeaderManager.computeHomeStateSignature(context, displayHeaders);
+        mSkipNextResumeStateCheck = true;
 
         mHeaderAdapter = new HeaderAdapter(this, displayHeaders);
         mHeaderAdapter.setHasStableIds(true);
@@ -550,15 +567,21 @@ public class HomePageFragment extends BasePreferenceFragment implements OnComple
                 packageNames.add(h.summary.toString());
             }
         }
+        if (mDeferredPreloadTask != null) {
+            mMainHandler.removeCallbacks(mDeferredPreloadTask);
+            mDeferredPreloadTask = null;
+        }
         if (!packageNames.isEmpty()) {
             int headerIconSize = context.getResources().getDimensionPixelSize(R.dimen.header_icon_size);
-            IconTitleLoader.preloadAll(context.getApplicationContext(), packageNames, headerIconSize, () ->
-                runOnUiThreadIfAlive(() -> {
-                    if (mHeaderAdapter != null) {
-                    mHeaderAdapter.notifyDataSetChanged();
-                    }
-                })
-            );
+            Context appContext = context.getApplicationContext();
+            mDeferredPreloadTask = () -> {
+                mDeferredPreloadTask = null;
+                if (!isFragmentUiAvailable()) {
+                    return;
+                }
+                IconTitleLoader.preloadAll(appContext, packageNames, headerIconSize, null);
+            };
+            mMainHandler.postDelayed(mDeferredPreloadTask, 280L);
         }
 
         if (!mIsInActionMode) {

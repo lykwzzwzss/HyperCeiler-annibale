@@ -89,6 +89,7 @@ import com.sevtinge.hyperceiler.libhook.rules.systemui.other.BrightnessPct;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.DisableBottomBar;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.DisableInfinitymodeGesture;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.DisableMiuiMultiWinSwitch;
+import com.sevtinge.hyperceiler.libhook.rules.systemui.other.ForceFreeformResize;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.FuckStatusbarGestures;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.GuidedAccessDialogBlock;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.MonetThemeOverlay;
@@ -137,11 +138,15 @@ public class SystemUIV extends BaseLoad {
 
     @Override
     public void onPackageLoaded() {
+        initHook(() -> new com.sevtinge.hyperceiler.libhook.rules.home.recent.HomeHideRecentCardsOS4(), () -> isHyperOSVersion(4f));
+        initHook(() -> new com.sevtinge.hyperceiler.libhook.rules.home.gesture.HomeExtraGesturesOS4(), () -> isHyperOSVersion(4f));
+        initHook(() -> new com.sevtinge.hyperceiler.libhook.rules.home.gesture.HomeQuickSwitchSystemUIOS4(), () -> isHyperOSVersion(4f));
+        initHook(() -> new com.sevtinge.hyperceiler.libhook.rules.home.dock.DockGlassRendererSystemUI(), () -> isHyperOSVersion(4f));
         MiuiStub.createHook();
         // PluginHelper
         initHook(() -> NewPluginHelperKt.INSTANCE);
         // Actions
-        initHook(() -> new StatusBarActionBootstrap(), () -> PrefsBridge.getBoolean("home_gesture_enable"));
+        initHook(() -> new StatusBarActionBootstrap(), () -> PrefsBridge.getBoolean("home_gesture_enable") || com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isMoreHyperOSVersion(4f));
 
         // 锁屏
         initHook(() -> CustomizeBottomButton.INSTANCE, () -> Keyguard.getLeftButtonType() != 0 && !isMoreSmallVersion(200, 2f));
@@ -185,7 +190,7 @@ public class SystemUIV extends BaseLoad {
         if (PrefsBridge.getBoolean("system_ui_statusbar_network_speed_all_status_enable")) {
             initHook(() -> NewNetworkSpeed.INSTANCE, () -> true);
             initHook(() -> NewNetworkSpeedStyle.INSTANCE, () -> true);
-            initHook(() -> new NetworkSpeedSpacing(), () -> PrefsBridge.getInt("system_ui_statusbar_network_speed_update_spacings", 40) != 40);
+            initHook(() -> new NetworkSpeedSpacing(), () -> true);
             initHook(() -> new NetworkSpeedSec(), () -> PrefsBridge.getBoolean("system_ui_statusbar_network_speed_sec_unit"));
         }
 
@@ -266,7 +271,6 @@ public class SystemUIV extends BaseLoad {
 
         // Other
         initHook(DoubleTapToSleep.INSTANCE, PrefsBridge.getBoolean("system_ui_status_bar_double_tap_to_sleep"));
-        initHook(new HideStatusBarBeforeScreenshot(), PrefsBridge.getBoolean("system_ui_status_bar_hide_icon"));
 
         initHook(new GuidedAccessDialogBlock(),
             PrefsBridge.getBoolean("system_framework_guided_access")
@@ -337,5 +341,7 @@ public class SystemUIV extends BaseLoad {
     private void isPadLoaded() {
         // Other
         initHook(() -> DisableInfinitymodeGesture.INSTANCE, () -> PrefsBridge.getBoolean("system_ui_disable_infinitymode_gesture"));
+        // 强制所有应用支持无极缩放 2.0
+        initHook(() -> new ForceFreeformResize(), () -> PrefsBridge.getBoolean("system_ui_force_freeform_resize"));
     }
 }

@@ -18,7 +18,10 @@
  */
 package com.sevtinge.hyperceiler.libhook.app;
 
+import android.app.Application;
+
 import com.hchen.database.HookBase;
+import com.sevtinge.hyperceiler.common.log.XposedLog;
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 import com.sevtinge.hyperceiler.libhook.base.BaseLoad;
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.AppLockPinScramble;
@@ -47,6 +50,8 @@ import com.sevtinge.hyperceiler.libhook.rules.securitycenter.app.AppDisable;
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.app.AppRestrict;
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.app.OpenByDefaultSetting;
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.battery.BatteryHealth;
+import com.sevtinge.hyperceiler.libhook.rules.securitycenter.battery.BatterySaverEnableHapticFeedback;
+import com.sevtinge.hyperceiler.libhook.rules.securitycenter.battery.BatterySaverLockFps;
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.battery.MoreBatteryInfoNew;
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.battery.PowerConsumptionRanking;
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.battery.ScreenUsedTime;
@@ -67,10 +72,12 @@ import com.sevtinge.hyperceiler.libhook.rules.securitycenter.other.SimplifyMainF
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.other.SkipCountDownLimit;
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.sidebar.AddSideBarExpandReceiver;
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.sidebar.BlurSecurity;
+import com.sevtinge.hyperceiler.libhook.rules.securitycenter.sidebar.RedirectBgmRecognition;
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.sidebar.game.GameDockLightBackground;
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.sidebar.game.GamePerformanceWildMode;
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.sidebar.game.RemoveGameToast;
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.sidebar.game.RemoveMacroBlackList;
+import com.sevtinge.hyperceiler.libhook.rules.securitycenter.sidebar.game.UnlockGameAiToolbox;
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.sidebar.game.UnlockGunService;
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.sidebar.video.DisableRemoveScreenHoldOn;
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.sidebar.video.RemoveVideoTempLimit;
@@ -95,6 +102,54 @@ public class SecurityCenter extends BaseLoad {
         initHook(() -> AddAppManagerEntry.INSTANCE, () -> PrefsBridge.getBoolean("security_center_aosp_app_manager"));
         initHook(() -> AppDetailClickOpen.INSTANCE, () -> PrefsBridge.getBoolean("security_center_app_detail_click_open"));
 
+        // 隐私保护与其他（非 DexKit）
+        initHook(() -> new AppLockPinScramble(), () -> PrefsBridge.getBoolean("security_center_applock_pin_scramble"));
+        initHook(() -> SimplifyMainFragment.INSTANCE, () -> PrefsBridge.getBoolean("security_center_simplify_home"));
+        initHook(() -> NoLowBatteryWarning.INSTANCE, () -> PrefsBridge.getBoolean("security_center_remove_low_battery_reminder"));
+        initHook(() -> RemoveSIMLockSuccessDialog.INSTANCE, () -> PrefsBridge.getBoolean("security_center_remove_simlock_success_dialog"));
+        initHook(() -> new DisableNetworkAssistantOfflineInfoManager(), () -> PrefsBridge.getBoolean("security_center_disable_offline_info_manager"));
+
+        // 小窗和气泡通知（非 DexKit）
+        initHook(() -> new RemoveConversationBubbleSettingsRestriction(), () -> PrefsBridge.getBoolean("security_center_remove_conversation_bubble_settings_restriction"));
+        boolean unlockSideHideFreeform = PrefsBridge.getBoolean("security_center_unlock_side_hide_freeform");
+        initHook(() -> IsSbnBelongToActiveBubbleApp.INSTANCE, () -> unlockSideHideFreeform);
+        initHook(() -> GetBubbleAppString.INSTANCE, () -> unlockSideHideFreeform);
+
+        // 移除打开应用弹窗（非 DexKit）
+        initHook(() -> new RemoveOpenAppConfirmationPopup(), () -> PrefsBridge.getBoolean("security_center_remove_open_app_confirmation_popup"));
+
+        // 全局侧边栏（非 DexKit）
+        initHook(() -> new NewBoxBlur(), () -> PrefsBridge.getBoolean("security_center_newbox_custom_enable"));
+        initHook(() -> SidebarLineCustom.INSTANCE, () -> PrefsBridge.getBoolean("security_center_sidebar_line_color"));
+        initHook(() -> new AddSideBarExpandReceiver(), () -> PrefsBridge.getBoolean("security_center_hide_sidebar"));
+        String processName = Application.getProcessName();
+        // 抓取日志确认侧边栏启动请求来自 :ui，其它安全中心进程无需安装此 hook。
+        if ("com.miui.securitycenter:ui".equals(processName)
+            && PrefsBridge.getBoolean(RedirectBgmRecognition.PREF_ENABLED)) {
+            int bgmHookRoute = PrefsBridge.getStringAsInt(
+                RedirectBgmRecognition.PREF_HOOK_ROUTE,
+                RedirectBgmRecognition.ROUTE_SECURITY_CENTER_INSTRUMENTATION);
+            if (bgmHookRoute == RedirectBgmRecognition.ROUTE_SECURITY_CENTER_INSTRUMENTATION
+                || bgmHookRoute == RedirectBgmRecognition.ROUTE_SECURITY_CENTER_BINDER) {
+                XposedLog.i(getTag(), getPackageName(),
+                    "BGM redirect selected route=" + bgmHookRoute
+                        + ", process=" + processName);
+                initHook(() -> new RedirectBgmRecognition(
+                    bgmHookRoute == RedirectBgmRecognition.ROUTE_SECURITY_CENTER_INSTRUMENTATION,
+                    bgmHookRoute == RedirectBgmRecognition.ROUTE_SECURITY_CENTER_BINDER
+                ));
+            } else {
+                XposedLog.w(getTag(), getPackageName(),
+                    "BGM redirect route is invalid: " + bgmHookRoute);
+            }
+        }
+
+        // ==================== DexKit 规则（集中入队，统一并行解析） ====================
+        // 应用管理
+        initHook(() -> new AppDisable(), () -> PrefsBridge.getBoolean("security_center_app_disable"));
+        initHook(() -> DisableReport.INSTANCE, () -> PrefsBridge.getBoolean("security_center_disable_ban"));
+        initHook(() -> new OpenByDefaultSetting(), () -> PrefsBridge.getBoolean("security_center_app_default_setting"));
+
         // 省电与电池
         initHook(() -> ShowBatteryTemperatureNew.INSTANCE, () -> PrefsBridge.getBoolean("security_center_show_battery_temperature"));
         initHook(() -> UnlockSuperWirelessCharge.INSTANCE, () -> PrefsBridge.getBoolean("security_center_super_wireless_charge"));
@@ -103,6 +158,8 @@ public class SecurityCenter extends BaseLoad {
         initHook(() -> BatteryHealth.INSTANCE, () -> PrefsBridge.getBoolean("security_center_show_battery_health"));
         initHook(() -> new UnlockLowTempExtEndurance(), () -> PrefsBridge.getBoolean("security_center_battery_unlock_low_temp_ext_endurance"));
         initHook(() -> MoreBatteryInfoNew.INSTANCE, () -> PrefsBridge.getBoolean("secutity_center_battery_show_more_info"));
+        initHook(() -> BatterySaverEnableHapticFeedback.INSTANCE, () -> PrefsBridge.getBoolean("security_center_battery_saver_enable_haptic_feedback"));
+        initHook(() -> BatterySaverLockFps.INSTANCE, () -> PrefsBridge.getBoolean("security_center_battery_saver_lock_fps"));
 
         // 隐私保护
         initHook(() -> new AppLockPinScramble(), () -> PrefsBridge.getBoolean("security_center_applock_pin_scramble"));
@@ -167,5 +224,8 @@ public class SecurityCenter extends BaseLoad {
         // reshook
         initHook(() -> SidebarLineCustom.INSTANCE, () -> PrefsBridge.getBoolean("security_center_sidebar_line_color"));
 
+        // ==================== 本分支新增（保持追加在末尾，减少合并冲突） ====================
+        initHook(() -> GameDockLightBackground.INSTANCE, () -> PrefsBridge.getBoolean("security_center_game_dock_background"));
+        initHook(() -> UnlockGameAiToolbox.INSTANCE, () -> PrefsBridge.getBoolean("security_center_unlock_game_ai_toolbox"));
     }
 }
