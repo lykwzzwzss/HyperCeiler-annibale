@@ -66,6 +66,10 @@ public class UiLockApp extends BaseHook {
     private static final String[] TASKBAR_DELEGATE_CLASS_CANDIDATES = new String[] {
         "com.android.systemui.navigationbar.TaskbarDelegate"
     };
+    private static final String[] SYSTEMUI_APP_CLASS_CANDIDATES = new String[] {
+        "com.android.systemui.application.impl.SystemUIApplicationImpl",
+        "com.android.systemui.SystemUIApplication"
+    };
 
     private boolean mObserverRegistered = false;
     private View mStatusBarView;
@@ -102,22 +106,33 @@ public class UiLockApp extends BaseHook {
             updateStatusBarVisibility(restoredContext);
         }
 
-        findAndChainMethod("com.android.systemui.SystemUIApplication",
-            "onCreate",
-            new XposedInterface.Hooker() {
-                @Override
-                public Object intercept(XposedInterface.Chain chain) throws Throwable {
-                    Object result = chain.proceed();
-                    try {
-                        Context context = (Context) callMethod(chain.getThisObject(), "getApplicationContext");
-                        registerObserverIfNeeded(context);
-                    } catch (Throwable e) {
-                        XposedLog.w(TAG, "SystemUIApplication onCreate hook E: " + e);
-                    }
-                    return result;
-                }
+        String systemUiAppClass = null;
+        for (String candidate : SYSTEMUI_APP_CLASS_CANDIDATES) {
+            if (findClassIfExists(candidate) != null) {
+                systemUiAppClass = candidate;
+                break;
             }
-        );
+        }
+        if (systemUiAppClass == null) {
+            XposedLog.w(TAG, "SystemUIApplication class not found, skip startup hook");
+        } else {
+            findAndChainMethod(systemUiAppClass,
+                "onCreate",
+                new XposedInterface.Hooker() {
+                    @Override
+                    public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                        Object result = chain.proceed();
+                        try {
+                            Context context = (Context) callMethod(chain.getThisObject(), "getApplicationContext");
+                            registerObserverIfNeeded(context);
+                        } catch (Throwable e) {
+                            XposedLog.w(TAG, "SystemUIApplication onCreate hook E: " + e);
+                        }
+                        return result;
+                    }
+                }
+            );
+        }
 
         for (String className : STATUS_BAR_WINDOW_CONTROLLER_CLASS_CANDIDATES) {
             hookStatusBarWindowControllerClass(className);

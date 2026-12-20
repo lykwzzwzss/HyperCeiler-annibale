@@ -1131,16 +1131,6 @@
         <item>exclude</item>
     </string-array>
 
-    <string-array name="system_ui_face_island_success_glyph">
-        <item>Smile</item>
-        <item>Check</item>
-    </string-array>
-
-    <string-array name="system_ui_face_island_success_glyph_value">
-        <item>smile</item>
-        <item>check</item>
-    </string-array>
-
     <string-array name="security_center_game_dock_blur_style_entries">
         <item>@string/security_center_game_dock_blur_style_custom</item>
         <item>@string/security_center_game_dock_blur_style_official</item>

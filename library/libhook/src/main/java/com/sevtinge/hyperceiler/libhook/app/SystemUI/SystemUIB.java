@@ -64,12 +64,6 @@ import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.tiles.Reduc
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.tiles.SnowLeopardModeTile;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.tiles.SunlightModeTile;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.lockscreen.AllowThirdLockScreenUseFace;
-import com.sevtinge.hyperceiler.libhook.rules.systemui.superisland.FaceIslandBindRule;
-import com.sevtinge.hyperceiler.libhook.rules.systemui.superisland.FaceIslandCredentialRule;
-import com.sevtinge.hyperceiler.libhook.rules.systemui.superisland.FaceIslandFaceAuthRule;
-import com.sevtinge.hyperceiler.libhook.rules.systemui.superisland.FaceIslandFingerprintRule;
-import com.sevtinge.hyperceiler.libhook.rules.systemui.superisland.FaceIslandKeyguardPowerRule;
-import com.sevtinge.hyperceiler.libhook.rules.systemui.superisland.FaceIslandNativeFaceRule;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.lockscreen.DisableUnlockByBleToast;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.lockscreen.HideLockScreenHint;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.lockscreen.HideLockScreenStatusBar;
@@ -162,14 +156,6 @@ public class SystemUIB extends BaseLoad {
         initHook(() -> AllowThirdLockScreenUseFace.INSTANCE, () -> PrefsBridge.getBoolean("system_ui_lock_screen_allow_third_face"));
         initHook(() -> new DisableUnlockByBleToast(), () -> PrefsBridge.getBoolean("system_ui_lock_screen_disable_unlock_by_ble_toast"));
         initHook(() -> LockScreenDoubleTapToSleep.INSTANCE, () -> PrefsBridge.getBoolean("system_ui_lock_screen_double_lock"));
-        boolean faceIslandEnabled = PrefsBridge.getBoolean("system_ui_face_island_unlock");
-        initHook(() -> new FaceIslandBindRule(), () -> faceIslandEnabled);
-        initHook(() -> new FaceIslandFaceAuthRule(), () -> faceIslandEnabled);
-        initHook(() -> new FaceIslandFingerprintRule(), () -> faceIslandEnabled);
-        initHook(() -> new FaceIslandCredentialRule(), () -> faceIslandEnabled);
-        initHook(() -> new FaceIslandKeyguardPowerRule(), () -> faceIslandEnabled);
-        initHook(() -> new FaceIslandNativeFaceRule(), () -> faceIslandEnabled);
-
         // 状态栏图标
         initHook(() -> new StatusBarIcon(), () -> true);
         initHook(() -> new DataSaverIconOS4(), () -> com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isMoreHyperOSVersion(4f));

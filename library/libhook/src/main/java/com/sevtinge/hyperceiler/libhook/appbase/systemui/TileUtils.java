@@ -95,10 +95,16 @@ public abstract class TileUtils extends BaseHook {
     private static final String CLASS_QS_FACTORY = "com.android.systemui.qs.tileimpl.MiuiQSFactory";
     private static final String CLASS_RESOURCE_ICON = "com.android.systemui.qs.tileimpl.QSTileImpl$ResourceIcon";
     private static final String CLASS_EXPANDABLE = "com.android.systemui.animation.Expandable";
-    private static final String CLASS_CONTROL_CENTER_UTILS = "com.android.systemui.controlcenter.utils.ControlCenterUtils";
-    private static final String CLASS_SYSTEMUI_APP = "com.android.systemui.SystemUIApplication";
     private static final String CLASS_MIUI_QS_HOST_ADAPTER =
         "com.android.systemui.qs.pipeline.domain.adapter.MiuiQSHostAdapter";
+    private static final String[] CONTROL_CENTER_UTILS_CANDIDATES = {
+        "com.miui.systemui.controlcenter.utils.ControlCenterUtils",
+        "com.android.systemui.controlcenter.utils.ControlCenterUtils"
+    };
+    private static final String[] SYSTEMUI_APP_CANDIDATES = {
+        "com.android.systemui.application.impl.SystemUIApplicationImpl",
+        "com.android.systemui.SystemUIApplication"
+    };
 
     private static final String FIELD_CUSTOM_NAME = "hc_customTileName";
     private static final String METHOD_CREATE_TILE = "createTile";
@@ -117,6 +123,15 @@ public abstract class TileUtils extends BaseHook {
     @Nullable
     private Method mGetTileSpecMethod;
     private volatile boolean mIsRegistered = false;
+
+    @Nullable
+    private static Class<?> findFirstClass(String... candidateNames) {
+        for (String candidateName : candidateNames) {
+            Class<?> clazz = findClassIfExists(candidateName);
+            if (clazz != null) return clazz;
+        }
+        return null;
+    }
 
     // ==================== 抽象方法 ====================
 
@@ -277,7 +292,13 @@ public abstract class TileUtils extends BaseHook {
     private void registerCustomTile() {
         if (registerCustomTileWithHost()) return;
 
-        findAndHookMethod(CLASS_SYSTEMUI_APP, "onCreate", new IMethodHook() {
+        Class<?> systemUiAppClass = findFirstClass(SYSTEMUI_APP_CANDIDATES);
+        if (systemUiAppClass == null) {
+            XposedLog.w(TAG, "SystemUIApplication class not found, skip tile startup hook");
+            return;
+        }
+
+        findAndHookMethod(systemUiAppClass, "onCreate", new IMethodHook() {
             @Override
             public void after(HookParam param) {
                 if (mIsRegistered) return;
@@ -964,7 +985,7 @@ public abstract class TileUtils extends BaseHook {
      */
     private void launchIntent(TileContext ctx, Intent intent) {
         try {
-            Class<?> utilsClass = findClassIfExists(CLASS_CONTROL_CENTER_UTILS);
+            Class<?> utilsClass = findFirstClass(CONTROL_CENTER_UTILS_CANDIDATES);
             if (utilsClass == null) {
                 XposedLog.e(TAG, "ControlCenterUtils class not found");
                 return;

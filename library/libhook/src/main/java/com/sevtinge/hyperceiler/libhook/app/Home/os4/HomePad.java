@@ -30,6 +30,8 @@ import com.sevtinge.hyperceiler.libhook.rules.home.other.NativeHomeHooksOS4;
 public class HomePad extends BaseLoad {
     @Override
     public void onPackageLoaded() {
+        // com.miui.home is a Flutter/native launcher on HyperOS 4 (hasCode=false). Keep this
+        // native/framework path active; legacy Java-class rules are gated in the os2/os3 loaders.
         NativeHomeHooksOS4.INSTANCE.init();
         initHook(() -> HomeSettingsOS4.INSTANCE, () -> true);
         // OS4 dock background is installed by SystemFrameworkB (HomeDockWindow).

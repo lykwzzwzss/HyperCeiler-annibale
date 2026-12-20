@@ -158,67 +158,6 @@
     <PreferenceCategory android:title="@string/system_ui_other_title">
         <SwitchPreference
             android:defaultValue="false"
-            android:key="prefs_key_system_ui_face_island_unlock"
-            android:summary="@string/system_ui_face_island_unlock_desc"
-            android:title="@string/system_ui_face_island_unlock" />
-
-        <SeekBarPreferenceCompat
-            android:dependency="prefs_key_system_ui_face_island_unlock"
-            android:key="prefs_key_system_ui_face_island_width_percent"
-            android:title="@string/system_ui_face_island_width_percent"
-            app:defaultValue="100"
-            app:defaultValueTitle="@string/array_default"
-            app:format="%s%%"
-            app:maxValue="140"
-            app:minValue="80"
-            app:stepValue="5" />
-
-        <SeekBarPreferenceCompat
-            android:dependency="prefs_key_system_ui_face_island_unlock"
-            android:key="prefs_key_system_ui_face_island_icon_edge_offset_dp"
-            android:title="@string/system_ui_face_island_icon_edge_offset"
-            app:defaultValue="0"
-            app:defaultValueTitle="@string/array_default"
-            app:format="%s dp"
-            app:maxValue="8"
-            app:minValue="-8"
-            app:stepValue="1" />
-
-        <SeekBarPreferenceCompat
-            android:dependency="prefs_key_system_ui_face_island_unlock"
-            android:key="prefs_key_system_ui_face_island_desktop_exit_hold_ms"
-            android:title="@string/system_ui_face_island_desktop_exit_hold"
-            app:defaultValue="800"
-            app:defaultValueTitle="@string/array_default"
-            app:format="%s ms"
-            app:maxValue="5000"
-            app:minValue="0"
-            app:stepValue="100" />
-
-        <SwitchPreference
-            android:defaultValue="false"
-            android:dependency="prefs_key_system_ui_face_island_unlock"
-            android:key="prefs_key_system_ui_face_island_fingerprint_hidden"
-            android:summary="@string/system_ui_face_island_fingerprint_hidden_desc"
-            android:title="@string/system_ui_face_island_fingerprint_hidden" />
-
-        <fan.preference.DropDownPreference
-            android:defaultValue="smile"
-            android:dependency="prefs_key_system_ui_face_island_unlock"
-            android:key="prefs_key_system_ui_face_island_success_glyph_mode"
-            android:title="@string/system_ui_face_island_success_glyph_mode"
-            app:entries="@array/system_ui_face_island_success_glyph"
-            app:entryValues="@array/system_ui_face_island_success_glyph_value" />
-
-        <Preference
-            android:dependency="prefs_key_system_ui_face_island_unlock"
-            android:key="prefs_key_system_ui_face_island_preview"
-            android:persistent="false"
-            android:summary="@string/system_ui_face_island_preview_desc"
-            android:title="@string/system_ui_face_island_preview" />
-
-        <SwitchPreference
-            android:defaultValue="false"
             android:key="prefs_key_system_ui_lock_screen_double_lock"
             android:summary="@string/system_ui_lock_screen_double_lock_desc"
             android:title="@string/system_ui_lock_screen_double_lock" />

@@ -20,14 +20,16 @@ package com.sevtinge.hyperceiler.libhook.rules.securitycenter.app
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.view.Menu
 import android.view.MenuItem
+import com.sevtinge.hyperceiler.common.log.XposedLog
 import com.sevtinge.hyperceiler.libhook.R
 import com.sevtinge.hyperceiler.libhook.base.BaseHook
 import com.sevtinge.hyperceiler.libhook.utils.hookapi.tool.AppsTool
 import io.github.lingqiqi5211.ezhooktool.core.findMethod
-import io.github.lingqiqi5211.ezhooktool.core.loadClass
 import io.github.lingqiqi5211.ezhooktool.xposed.EzXposed
 import io.github.lingqiqi5211.ezhooktool.xposed.EzXposed.appContext
 import io.github.lingqiqi5211.ezhooktool.xposed.EzXposed.initAppContext
@@ -44,11 +46,28 @@ object AddAppManagerEntry : BaseHook() {
     }
 
     override fun init() {
-        val clazzAppManagerMainActivity = loadClass("com.miui.appmanager.AppManagerMainActivity")
+        val clazzAppManagerMainActivity = findClassIfExists("com.miui.appmanager.AppManagerMainActivity") ?: run {
+            XposedLog.w("AddAppManagerEntry", "Skip: com.miui.appmanager.AppManagerMainActivity is unavailable")
+            return
+        }
         clazzAppManagerMainActivity.findMethod { name("onCreateOptionsMenu") }
             .createHook {
                 after {
                     val activity = it.thisObject as Activity
+                    val manageApplications = ComponentName(
+                        "com.android.settings",
+                        "com.android.settings.applications.ManageApplications"
+                    )
+                    val targetAvailable = try {
+                        activity.packageManager.getActivityInfo(manageApplications, 0)
+                        true
+                    } catch (_: PackageManager.NameNotFoundException) {
+                        false
+                    }
+                    if (!targetAvailable) {
+                        XposedLog.w("AddAppManagerEntry", "Skip menu item: com.android.settings ManageApplications is unavailable")
+                        return@after
+                    }
                     initAppContext(activity, true)
                     val title = AppsTool.getModuleRes(activity)
                         .getString(R.string.security_center_aosp_app_manager)

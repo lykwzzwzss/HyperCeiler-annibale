@@ -133,7 +133,9 @@ public class OpenAppInFreeForm extends BaseHook {
                 return false;
             }
             /*if (PrefsBridge.getStringSet("system_fw_forcein_actionsend_apps").contains(pkgName)) return false;*/
-            if ("com.miui.packageinstaller".equals(pkgName) && className != null && className.contains("com.miui.packageInstaller.NewPackageInstallerActivity")) {
+            if ("com.miui.packageinstaller".equals(pkgName) && className != null
+                && (className.contains("com.miui.packageInstaller.NewPackageInstallerActivity")
+                || className.contains("com.miui.packageInstaller.NewInstallerPrepareActivity"))) {
                 return true;
             }
             if (Intent.ACTION_SEND.equals(intent.getAction()) && !pkgName.equals(callingPackage)) {

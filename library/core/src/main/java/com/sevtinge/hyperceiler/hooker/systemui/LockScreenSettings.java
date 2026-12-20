@@ -23,24 +23,14 @@ import static com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.Miui.isPad
 import static com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isMoreHyperOSVersion;
 import static com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isMoreSmallVersion;
 
-import android.content.Context;
-import android.content.Intent;
-import android.os.Build;
-import android.widget.Toast;
-
-import androidx.preference.Preference;
 import androidx.preference.SwitchPreference;
 
-import com.sevtinge.hyperceiler.common.utils.FaceIslandContract;
 import com.sevtinge.hyperceiler.core.R;
 import com.sevtinge.hyperceiler.dashboard.DashboardFragment;
 
 import fan.preference.DropDownPreference;
 
 public class LockScreenSettings extends DashboardFragment {
-    // 人脸解锁岛只适配 REDMI K90（annibale），其他机型隐藏入口但保留已存配置。
-    private static final String FACE_ISLAND_SUPPORTED_DEVICE = "annibale";
-
     SwitchPreference mHideRightButton; // 隐藏右侧按钮
     SwitchPreference mBlurButton; // 锁屏模糊按钮
     SwitchPreference mChangeCV; // 显示充电动画
@@ -90,19 +80,6 @@ public class LockScreenSettings extends DashboardFragment {
         mChangeCV = findPreference("prefs_key_system_ui_lock_screen_show_charging_cv");
         mAnim = findPreference("prefs_key_system_ui_lock_screen_linkage_anim");
 
-        Preference preview = findPreference("prefs_key_" + FaceIslandContract.KEY_PREVIEW);
-        if (preview != null) {
-            preview.setOnPreferenceClickListener(preference -> {
-                Context context = preference.getContext();
-                Intent intent = new Intent(FaceIslandContract.ACTION_PREVIEW)
-                    .setPackage(FaceIslandContract.SYSTEM_UI_PACKAGE);
-                context.sendBroadcast(intent);
-                Toast.makeText(context, R.string.system_ui_face_island_preview_desc,
-                    Toast.LENGTH_SHORT).show();
-                return true;
-            });
-        }
-
         if (isPad()) {
             setFuncHint(mHideLeftButtonNew, 1);
             setFuncHint(mHideRightButton, 1);
@@ -115,35 +92,6 @@ public class LockScreenSettings extends DashboardFragment {
         } else if (isMoreSmallVersion(200, 2f)) {
             setFuncHint(mHideLeftButtonNew, 2);
             setFuncHint(mHideRightButton, 2);
-        }
-
-        // 设备门控：仅 K90（annibale）支持人脸解锁岛，其他机型隐藏入口。
-        if (!FACE_ISLAND_SUPPORTED_DEVICE.equalsIgnoreCase(Build.DEVICE)) {
-            hideFaceIslandPreferences();
-        }
-    }
-
-    /**
-     * 非 K90 机型隐藏人脸解锁岛相关入口；只改可见性，不删除任何 key。
-     */
-    private void hideFaceIslandPreferences() {
-        String[] keys = {
-            FaceIslandContract.KEY_ENABLED,
-            FaceIslandContract.KEY_WIDTH_PERCENT,
-            FaceIslandContract.KEY_ICON_EDGE_OFFSET_DP,
-            FaceIslandContract.KEY_DESKTOP_EXIT_HOLD_MS,
-            FaceIslandContract.KEY_FINGERPRINT_HIDDEN,
-            FaceIslandContract.KEY_SUCCESS_GLYPH_MODE,
-            FaceIslandContract.KEY_PREVIEW
-        };
-        for (String key : keys) {
-            Preference preference = findPreference("prefs_key_" + key);
-            if (preference == null) continue;
-            preference.setVisible(false);
-            if (FaceIslandContract.KEY_ENABLED.equals(key)) {
-                // 入口注明限制条件，隐藏后仍能被搜索索引读到。
-                preference.setSummary(R.string.system_ui_face_island_unlock_desc);
-            }
         }
     }
 }

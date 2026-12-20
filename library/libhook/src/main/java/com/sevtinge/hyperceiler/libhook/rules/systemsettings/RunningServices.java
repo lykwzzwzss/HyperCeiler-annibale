@@ -29,6 +29,12 @@ import io.github.lingqiqi5211.ezhooktool.xposed.common.HookParam;
 public class RunningServices extends BaseHook {
     @Override
     public void init() {
+        // com.android.settings.RunningServices no longer exists on HyperOS 4. The old class name is
+        // deliberately used by the intent redirect below; only gate the new destination and the Settings host.
+        if (findClassIfExists("com.android.settings.SettingsActivity") == null
+            || findClassIfExists("com.android.settings.applications.RunningServices") == null) {
+            return;
+        }
         findAndHookMethod("com.android.settings.SettingsActivity",
             "getStartingFragmentClass", Intent.class,
             new IMethodHook() {

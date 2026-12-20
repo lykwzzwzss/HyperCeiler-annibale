@@ -25,6 +25,7 @@ import android.telephony.SubscriptionInfo;
 import android.view.View;
 import android.widget.TextView;
 
+import com.sevtinge.hyperceiler.common.log.XposedLog;
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 import com.sevtinge.hyperceiler.libhook.base.BaseHook;
 import io.github.lingqiqi5211.ezhooktool.xposed.java.IMethodHook;
@@ -41,6 +42,18 @@ public class HideDelimiter extends BaseHook {
 
     @Override
     public void init() {
+        // HyperOS 4 moved this controller and changed fireCarrierTextChanged to
+        // (int, String, int); the legacy Impl/ControlCenterStatusBar classes are gone.
+        // Do not apply the old ABI chain until the new method semantics are ported.
+        Class<?> carrierController = findClassIfExists(
+            "com.android.systemui.statusbar.policy.MiuiCarrierTextController");
+        if (carrierController != null
+            && findClassIfExists("com.android.systemui.statusbar.policy.MiuiCarrierTextControllerImpl") == null
+            && findClassIfExists("com.android.systemui.controlcenter.phone.widget.ControlCenterStatusBar") == null
+            && findMethodExactIfExists(carrierController, "fireCarrierTextChanged", int.class, String.class, int.class) != null) {
+            XposedLog.w(TAG, "MiuiCarrierTextController ABI changed; skip legacy HideDelimiter chain");
+            return;
+        }
         try {
             findClass("com.android.systemui.statusbar.policy.MiuiCarrierTextController").getDeclaredMethod("fireCarrierTextChanged", String.class);
             findAndHookMethod("com.android.systemui.statusbar.policy.MiuiCarrierTextController",
@@ -259,4 +272,3 @@ public class HideDelimiter extends BaseHook {
         }
     }
 }
-

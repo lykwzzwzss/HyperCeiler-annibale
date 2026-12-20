@@ -32,7 +32,16 @@ import io.github.lingqiqi5211.ezhooktool.xposed.common.HookParam
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createBeforeHook
 
 object NewBrightnessPct {
+    private const val LEGACY_PLUGIN_COMPONENT_FACTORY = "miui.systemui.dagger.PluginComponentFactory"
+
     fun initLoaderHook(classLoader: ClassLoader) {
+        if (!hasLegacyWindowAccess(classLoader)) {
+            XposedLog.w(
+                "NewBrightnessPct",
+                "PluginComponentFactory unavailable (plugin ABI changed); skip brightness percentage hooks"
+            )
+            return
+        }
         if (isMoreHyperOSVersion(3f)) {
             loadClass($$"miui.systemui.controlcenter.panel.secondary.brightness.BrightnessPanelSliderDelegate$prepareShow$5", classLoader)
                 .findMethod { name("onStartTrackingTouch") }
@@ -62,23 +71,27 @@ object NewBrightnessPct {
     }
 
     private fun startPct(it: HookParam) {
-        val windowView = getView("miui.systemui.dagger.PluginComponentFactory", it.thisObject.javaClass.classLoader)
+        val windowView = getView(it.thisObject.javaClass.classLoader)
         if (windowView == null) {
-            XposedLog.e("NewBrightnessPct", "ControlCenterWindowViewImpl is null")
+            XposedLog.w("NewBrightnessPct", "ControlCenterWindowViewImpl is null")
             return
         }
         AppsTool.initPct(windowView as ViewGroup, 2)
         AppsTool.mPct.visibility = View.VISIBLE
     }
 
-    private fun getView(str: String, cl: ClassLoader?): Any? {
-        val loader = cl ?: return null
-        val cl2 = loadClass(str, loader)
-        val controlCenterWindowView = cl2.callStaticMethod("getInstance")!!
-            .callMethod("getPluginComponent")!!
-            .getObjectField("controlCenterWindowViewCreatorProvider")!!
-            .callMethod("get")!!
-            .getObjectField("windowView")
-        return controlCenterWindowView
+    private fun hasLegacyWindowAccess(classLoader: ClassLoader): Boolean =
+        runCatching { Class.forName(LEGACY_PLUGIN_COMPONENT_FACTORY, false, classLoader) }.isSuccess
+
+    private fun getView(classLoader: ClassLoader?): Any? {
+        val loader = classLoader ?: return null
+        return runCatching {
+            val factory = loadClass(LEGACY_PLUGIN_COMPONENT_FACTORY, loader)
+            factory.callStaticMethod("getInstance")!!
+                .callMethod("getPluginComponent")!!
+                .getObjectField("controlCenterWindowViewCreatorProvider")!!
+                .callMethod("get")!!
+                .getObjectField("windowView")
+        }.getOrNull()
     }
 }

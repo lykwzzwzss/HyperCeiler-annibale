@@ -29,6 +29,7 @@ import com.sevtinge.hyperceiler.libhook.rules.weather.UnlockSuperBlur;
 public class Weather extends BaseLoad {
     @Override
     public void onPackageLoaded() {
+        if (shouldSkipLegacyHostJavaRules("com.miui.weather2.ActivityWeatherMain")) return;
         // 非 DexKit 规则
         initHook(() -> new SetDeviceLevel(), () -> PrefsBridge.getStringAsInt("weather_device_level", 3) != 3);
 

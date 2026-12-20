@@ -29,6 +29,7 @@ import android.service.notification.StatusBarNotification
 import android.view.View
 import android.widget.TextView
 import com.hchen.superlyricapi.SuperLyricData
+import com.sevtinge.hyperceiler.common.log.XposedLog
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge
 import com.sevtinge.hyperceiler.libhook.appbase.systemui.MusicBaseHook
 import com.sevtinge.hyperceiler.libhook.base.BaseHook
@@ -247,12 +248,16 @@ object HideFakeStatusBar : MusicBaseHook() {
                 }
             }
 
-        if (isMoreAndroidVersion(36)) {
-            loadClass("com.android.systemui.recents.LauncherProxyService")
+        val focusedNotifProxyClass = if (isMoreAndroidVersion(36)) {
+            findClassIfExists("com.android.systemui.recents.LauncherProxyService")
         } else {
-            loadClass("com.android.systemui.recents.OverviewProxyService")
-        }.findMethod { name("onFocusedNotifUpdate") }
-            .createBeforeHook { m ->
+            findClassIfExists("com.android.systemui.recents.OverviewProxyService")
+        }
+        if (focusedNotifProxyClass == null) {
+            XposedLog.w(TAG, lpparam.packageName, "focused notification proxy class unavailable; skip focus offset hook")
+        } else runCatching {
+            focusedNotifProxyClass.findMethod { name("onFocusedNotifUpdate") }
+                .createBeforeHook { m ->
                 // 代码中的动画目标位置
                 val rect = m.args[2] as Rect
                 /**
@@ -291,6 +296,9 @@ object HideFakeStatusBar : MusicBaseHook() {
                     }
                 }
             }
+        }.onFailure {
+            XposedLog.w(TAG, lpparam.packageName, "focused notification proxy method unavailable; skip focus offset hook: ${it.message}")
+        }
 
         loadClass("com.android.systemui.statusbar.phone.MiuiCollapsedStatusBarFragment").findMethod { name("updateStatusBarVisibilities") }.createAfterHook {
                 // 获取是否在显示焦点通知

@@ -44,7 +44,6 @@ import com.sevtinge.hyperceiler.libhook.rules.systemui.plugin.systemui.VolumeOrQ
 import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.island.FocusNotifLyric
 import com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isMoreSmallVersion
 import com.sevtinge.hyperceiler.libhook.utils.hookapi.PluginFactory
-import com.sevtinge.hyperceiler.libhook.rules.systemui.superisland.FaceIslandPluginRule
 import io.github.lingqiqi5211.ezhooktool.core.findMethod
 import io.github.lingqiqi5211.ezhooktool.core.loadClass
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createAfterHook
@@ -74,10 +73,6 @@ object NewPluginHelperKt : BaseHook() {
         PluginFactory.PLUGIN_COMPONENT_MIUI_SYSTEMUI,
         "miui.systemui.notification.FocusNotificationPluginImpl"
     )
-    private val COMPONENT_DYNAMIC_ISLAND = ComponentName(
-        PluginFactory.PLUGIN_COMPONENT_MIUI_SYSTEMUI,
-        "miui.systemui.notification.NotificationDynamicIslandPluginImpl"
-    )
     private val COMPONENT_AOD_SHORTCUT = ComponentName(
         PluginFactory.PLUGIN_COMPONENT_MIUI_AOD,
         "com.miui.keyguard.shortcuts.ShortcutPluginImpl"
@@ -89,7 +84,6 @@ object NewPluginHelperKt : BaseHook() {
         COMPONENT_CONTROL_CENTER,
         COMPONENT_NOTIF_STAT,
         COMPONENT_FOCUS_NOTIF,
-        COMPONENT_DYNAMIC_ISLAND,
         COMPONENT_AOD_SHORTCUT
     )
 
@@ -104,8 +98,6 @@ object NewPluginHelperKt : BaseHook() {
     }
 
     override fun init() {
-        getHotReloadRuntimeState(FaceIslandPluginRule.LOADER_STATE_KEY, ClassLoader::class.java)
-            ?.let { FaceIslandPluginRule.install(it) }
         // from hyperstar2.0
         /*loadClass("com.android.systemui.shared.plugins.PluginActionManager\$PluginContextWrapper")
             .constructors.first().createAfterHook {
@@ -301,14 +293,6 @@ object NewPluginHelperKt : BaseHook() {
                 }
 
                 loadClassLoaders(componentName.toString(), classLoader, enabledLoaders)
-            }
-
-            COMPONENT_DYNAMIC_ISLAND -> {
-                android.util.Log.i("FaceIsland", "dynamic island plugin loaded, pref="
-                    + PrefsBridge.getBoolean("system_ui_face_island_unlock"))
-                if (PrefsBridge.getBoolean("system_ui_face_island_unlock")) {
-                    FaceIslandPluginRule.install(classLoader)
-                }
             }
 
             COMPONENT_NOTIF_STAT,

@@ -190,6 +190,26 @@ public abstract class BaseLoad {
         return target != null && target.isSystemServer();
     }
 
+    /**
+     * Legacy Java rules need a representative host class that can actually be resolved.
+     * HyperOS 4 launcher/gallery/weather base APKs declare {@code android:hasCode=false} and may
+     * still receive classes from shared runtime libraries, so the target class loader is a more
+     * accurate gate than the manifest flag alone.
+     */
+    protected boolean shouldSkipLegacyHostJavaRules(String probeClassName) {
+        ClassLoader classLoader = getClassLoader();
+        if (classLoader != null) {
+            try {
+                Class.forName(probeClassName, false, classLoader);
+                return false;
+            } catch (Throwable ignored) {
+            }
+        }
+        XposedLog.w(getTag(), getPackageName(),
+            "Skip legacy Java rules: " + probeClassName + " is not loadable (host may declare android:hasCode=false)");
+        return true;
+    }
+
     public static String getTag() {
         synchronized (sLock) {
             return sCurrentHookTag;

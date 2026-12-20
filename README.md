@@ -31,7 +31,7 @@
 
 本轮真机核对版本：系统界面 `17.03.260226.r`，桌面 `RELEASE-8.01.02.8602-260918-10261905-R`。系统或应用升级后，需要重新核对接口和实际效果。
 
-最新安装包见 [Releases](https://github.com/lykwzzwzss/HyperCeiler-annibale/releases)。r4761 为签名 Release 构建，包含人脸岛源码合并及后续审查修复，保留停留时长、岛宽度、图标边距、指纹解锁隐藏和成功图标等自定义项。
+最新安装包见 [Releases](https://github.com/lykwzzwzss/HyperCeiler-annibale/releases)。r4761 为签名 Release 构建，包含 K90 后续审查修复。
 
 0ms 设置下的上滑解锁同步退场已在 r4760 真机确认；r4761 使用相同功能修复代码。非零停留、失败后点击重试、指纹/PIN 和 AOD 等分支仍需人工回归。5 个在 OS4 手机上缺少当前实现的旧桌面选项已明确置灰并保留配置，尚未恢复其功能。
 

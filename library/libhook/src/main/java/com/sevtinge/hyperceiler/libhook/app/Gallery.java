@@ -40,6 +40,7 @@ public class Gallery extends BaseLoad {
 
     @Override
     public void onPackageLoaded() {
+        if (shouldSkipLegacyHostJavaRules("com.miui.gallery.util.BuildUtil")) return;
         initHook(() -> new LongerTrashbinTime(), () -> PrefsBridge.getBoolean("gallery_longer_trashbin_time"));
         initHook(() -> new UnPrivacyWatermark(), () -> PrefsBridge.getBoolean("gallery_enable_un_privacy_watermark"));
         initHook(() -> new EnableHdrEnhance(), () -> PrefsBridge.getBoolean("gallery_enable_hdr_enhanced"));
